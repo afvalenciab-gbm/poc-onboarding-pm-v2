@@ -1,0 +1,21 @@
+{
+  "name": "poc-onboarding-pm-v2",
+  "private": true,
+  "version": "0.0.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n api,host,gbm4a,sphere,constantine \"npm run dev -w @onboarding/api\" \"npm run dev -w @onboarding/host\" \"npm run dev -w @onboarding/gbm4a\" \"npm run dev -w @onboarding/sphere\" \"npm run dev -w @onboarding/constantine\"",
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.3"
+  }
+}

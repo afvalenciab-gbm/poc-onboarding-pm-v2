@@ -1,0 +1,10 @@
+@gbm:registry=https://gbmcode.pkgs.visualstudio.com/_packaging/GBMNuget/npm/registry/
+
+; begin auth token
+//gbmcode.pkgs.visualstudio.com/_packaging/GBMNuget/npm/registry/:username=gbmcode
+//gbmcode.pkgs.visualstudio.com/_packaging/GBMNuget/npm/registry/:_password=__npm_registry_key__
+//gbmcode.pkgs.visualstudio.com/_packaging/GBMNuget/npm/registry/:email=npm requires email to be set but doesn't use the value
+//gbmcode.pkgs.visualstudio.com/_packaging/GBMNuget/npm/:username=gbmcode
+//gbmcode.pkgs.visualstudio.com/_packaging/GBMNuget/npm/:_password=__npm_registry_key__
+//gbmcode.pkgs.visualstudio.com/_packaging/GBMNuget/npm/:email=npm requires email to be set but doesn't use the value
+; end auth token
