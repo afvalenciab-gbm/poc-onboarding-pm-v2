@@ -27,15 +27,24 @@ function App() {
     <main>
       <Typography variant="h1">Constantine</Typography>
       <nav aria-label="Navegación principal">
-        <Button type="button" variant="secondary" size="fit" onClick={() => window.location.assign('http://127.0.0.1:5173')}>
-          Volver al host
+        <Button
+          type="button"
+          variant="secondary"
+          size="fit"
+          onClick={() => window.location.assign('http://127.0.0.1:5173')}
+        >
+          ← Volver al Home
         </Button>
       </nav>
-      <div role="status"><Typography variant="body1">{apiMessage}</Typography></div>
+      <div role="status">
+        <Typography variant="body1">{apiMessage}</Typography>
+      </div>
     </main>
   );
 }
 
 createRoot(document.getElementById('root')!).render(
-  <React.StrictMode><App /></React.StrictMode>,
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>,
 );

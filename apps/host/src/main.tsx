@@ -27,17 +27,47 @@ function App() {
     <main style={{ maxWidth: '960px', margin: '0 auto', padding: '24px' }}>
       <Typography variant="h1">Host</Typography>
       <nav aria-label="Aplicaciones">
-        <ul style={{ listStyle: 'none', display: 'flex', flexWrap: 'wrap', gap: '12px', padding: 0 }}>
-          <li><Button type="button" size="fit" onClick={() => window.location.assign('http://127.0.0.1:5174')}>GBM4A · asesores</Button></li>
-          <li><Button type="button" size="fit" onClick={() => window.location.assign('http://127.0.0.1:5175')}>Sphere · clientes</Button></li>
-          <li><Button type="button" size="fit" onClick={() => window.location.assign('http://127.0.0.1:5176')}>Constantine · analistas</Button></li>
+        <ul
+          style={{ listStyle: 'none', display: 'flex', flexWrap: 'wrap', gap: '12px', padding: 0 }}
+        >
+          <li>
+            <Button
+              type="button"
+              size="fit"
+              onClick={() => window.location.assign('http://127.0.0.1:5174')}
+            >
+              GBM4A · asesores
+            </Button>
+          </li>
+          <li>
+            <Button
+              type="button"
+              size="fit"
+              onClick={() => window.location.assign('http://127.0.0.1:5175')}
+            >
+              Sphere · clientes
+            </Button>
+          </li>
+          <li>
+            <Button
+              type="button"
+              size="fit"
+              onClick={() => window.location.assign('http://127.0.0.1:5176')}
+            >
+              Constantine · analistas
+            </Button>
+          </li>
         </ul>
       </nav>
-      <div role="status"><Typography variant="body1">{apiMessage}</Typography></div>
+      <div role="status">
+        <Typography variant="body1">{apiMessage}</Typography>
+      </div>
     </main>
   );
 }
 
 createRoot(document.getElementById('root')!).render(
-  <React.StrictMode><App /></React.StrictMode>,
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>,
 );

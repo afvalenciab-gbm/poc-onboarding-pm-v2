@@ -1,1 +1,134 @@
-export {};
+export const ticketStatuses = ['en_captura', 'procesando', 'en_revision'] as const;
+export type TicketStatus = (typeof ticketStatuses)[number];
+export const nivaStatuses = [
+  'pending',
+  'processing',
+  'needs_review',
+  'pending_rfi',
+  'approved',
+  'rejected',
+] as const;
+export type NivaStatus = (typeof nivaStatuses)[number];
+export const roles = ['advisor', 'legal', 'pld', 'onboarding'] as const;
+export type Role = (typeof roles)[number];
+export const areas = ['asesoria', 'legal', 'pld', 'onboarding'] as const;
+export type Area = (typeof areas)[number];
+export const rpcStatuses = [
+  'sin_consultar',
+  'pendiente',
+  'completa',
+  'parcial',
+  'ausente',
+  'error',
+] as const;
+export type RpcStatus = (typeof rpcStatuses)[number];
+export const documentClasses = [
+  'acta_constitutiva',
+  'acta_asamblea',
+  'poderes',
+  'csf',
+  'estado_cuenta',
+  'domicilio',
+  'ine',
+] as const;
+export type DocumentClass = (typeof documentClasses)[number];
+export type DocumentSource = 'rpc' | 'upload';
+export type DocumentStatus =
+  | 'pendiente'
+  | 'descargando'
+  | 'cargando'
+  | 'valido'
+  | 'invalido'
+  | 'error';
+export interface Advisor {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  role: Role;
+}
+export interface SessionResponse {
+  advisor: Advisor;
+}
+export interface LoginInput {
+  email: string;
+  password: string;
+}
+export interface Profiler {
+  nationality: 'mx';
+  product: 'cib';
+  companyType: 'sociedad_mercantil';
+}
+export interface RequestDto {
+  id: string;
+  creatorUserId: string;
+  rfc: string;
+  customerEmail: string;
+  profiler: Profiler;
+  status: TicketStatus;
+  area: Area;
+  assigneeUserId: string | null;
+  nivaCompanyId: string | null;
+  nivaSubmissionId: string | null;
+  nivaStatus: NivaStatus | null;
+  rpcStatus: RpcStatus;
+  currentStep: string;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface TicketSummary extends RequestDto {
+  companyName: string | null;
+  creatorName: string;
+  assigneeName: string | null;
+  closedAt: string | null;
+}
+export interface TicketCounts {
+  open: number;
+  closed: number;
+  pendingMine: number;
+}
+export interface TicketListResponse {
+  tickets: TicketSummary[];
+  counts: TicketCounts;
+}
+export interface DocumentDto {
+  id: string;
+  requestId: string;
+  source: DocumentSource;
+  class: DocumentClass;
+  nivaType: string | null;
+  nivaSubtype: string | null;
+  rpcDocumentId: string | null;
+  nivaDocumentId: string | null;
+  personId: string | null;
+  status: DocumentStatus;
+  validationStatus: string | null;
+  extractedData: unknown;
+  createdAt: string;
+}
+export function isLoginInput(value: unknown): value is LoginInput {
+  if (!value || typeof value !== 'object') return false;
+  const input = value as Record<string, unknown>;
+  return (
+    typeof input.email === 'string' &&
+    input.email.length <= 254 &&
+    typeof input.password === 'string' &&
+    input.password.length > 0 &&
+    input.password.length <= 1024
+  );
+}
+export function isSupportedProfiler(value: unknown): value is Profiler {
+  if (!value || typeof value !== 'object') return false;
+  const input = value as Record<string, unknown>;
+  return (
+    input.nationality === 'mx' &&
+    input.product === 'cib' &&
+    input.companyType === 'sociedad_mercantil'
+  );
+}
+export function normalizeRfc(value: string): string {
+  return value.trim().toUpperCase();
+}
+export function isMoralRfc(value: string): boolean {
+  return /^[A-ZÑ&]{3}\d{6}[A-Z0-9]{3}$/.test(normalizeRfc(value));
+}
