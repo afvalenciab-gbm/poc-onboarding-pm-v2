@@ -39,3 +39,30 @@ export function createSubmission(id: string, legalName: string): Promise<TicketS
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ legalName }),
   });
 }
+export interface LocalDocument {
+  id: string; class: string; source: 'rpc' | 'upload'; rpcDocumentId: string | null; nivaDocumentId: string | null;
+  fileName: string | null; status: string; validationStatus: string | null; extractedData: unknown; validationErrors: unknown[];
+}
+export function listDocuments(id: string): Promise<LocalDocument[]> {
+  return httpRequest<LocalDocument[]>(`/tickets/${encodeURIComponent(id)}/documents`);
+}
+export function importRpcDocument(id: string, documentId: string): Promise<{ nivaDocumentId: string; class: string; status: string; validationStatus: string | null }> {
+  return httpRequest(`/tickets/${encodeURIComponent(id)}/documents/rpc/${encodeURIComponent(documentId)}/import`, { method: 'POST' });
+}
+export interface ManualUploadInput {
+  documentClass: string;
+  ineMode?: 'single' | 'separate';
+  files: Array<{ name: string; type: string; contents: string }>;
+}
+export function uploadManualDocument(id: string, input: ManualUploadInput) {
+  return httpRequest<{ nivaDocumentId: string; class: string; status: string; validationStatus: string | null }>(
+    `/tickets/${encodeURIComponent(id)}/documents`,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) },
+  );
+}
+export function deleteDocument(id: string, documentId: string): Promise<void> {
+  return httpRequest<void>(`/tickets/${encodeURIComponent(id)}/documents/${encodeURIComponent(documentId)}`, { method: 'DELETE' });
+}
+export function documentFileUrl(id: string, documentId: string): string {
+  return `/api/tickets/${encodeURIComponent(id)}/documents/${encodeURIComponent(documentId)}/file`;
+}

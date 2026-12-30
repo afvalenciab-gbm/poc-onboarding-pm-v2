@@ -1,7 +1,7 @@
 import express from 'express';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { loadEnvFile } from 'node:process';
-import { unlinkSync } from 'node:fs';
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { openDatabase, seedAdvisor, verifyPassword } from '@onboarding/database';
 import {
@@ -14,7 +14,8 @@ import {
   type RpcResult,
   type RpcProfile,
 } from '@onboarding/contracts';
-import { isRecord, nivaRequest, NivaError, nonempty } from './niva';
+import { downloadRpcFile, isRecord, nivaRequest, NivaError, nonempty, uploadNivaFile } from './niva';
+import { classifyRpcDocumentType, documentUploadTypes, type DocumentClass } from '@onboarding/contracts';
 
 try {
   loadEnvFile(resolve(__dirname, '../../../.env'));
@@ -26,7 +27,7 @@ const app = express();
 const port = Number(process.env.API_PORT ?? 3001);
 const db = openDatabase();
 seedAdvisor(db, process.env.ADVISOR_TEST_PASSWORD || 'gbm4a1234');
-app.use(express.json({ limit: '64kb' }));
+app.use(express.json({ limit: '32mb' }));
 
 type UserRow = {
   id: string;
@@ -500,7 +501,7 @@ app.post('/api/tickets/:id/rpc/lookup', requireAdvisor, async (request, response
   const user = sessionUser(request)!;
   const row = findOwnedTicket(request.params.id, user.id);
   if (!row) { response.status(404).json({ error: 'Solicitud no encontrada' }); return; }
-  if (row.status !== 'en_captura' || row.niva_submission_id) {
+  if (row.status !== 'en_captura') {
     response.status(409).json({ error: 'La consulta RPC ya no está disponible' }); return;
   }
   try { response.json(await lookupRpc(row, user.id)); }
@@ -579,6 +580,213 @@ app.post('/api/tickets/:id/submission', requireAdvisor, async (request, response
   try { response.json(await createSubmission(row, user, legalName)); }
   catch (e) { response.status(e instanceof NivaError && e.status < 500 ? e.status : 502)
     .json({ error: e instanceof Error ? e.message : 'No se pudo crear la submission' }); }
+});
+
+const rpcDocumentFlights = new Map<string, Promise<unknown>>();
+app.get('/api/tickets/:id/documents', requireAdvisor, (request, response) => {
+  const ticket = findOwnedTicket(request.params.id, sessionUser(request)!.id);
+  if (!ticket) { response.status(404).json({ error: 'Solicitud no encontrada' }); return; }
+  const rows = db.prepare(`SELECT id, class, source, rpc_document_id, niva_document_id, file_name,
+    status, validation_status, extraction_json, validation_errors_json, created_at FROM documents
+    WHERE request_id = ? ORDER BY created_at, id`).all(ticket.id) as Array<Record<string, unknown>>;
+  response.json(rows.map((row) => ({ id: row.id, class: row.class, source: row.source,
+    rpcDocumentId: row.rpc_document_id, nivaDocumentId: row.niva_document_id, fileName: row.file_name,
+    status: row.status, validationStatus: row.validation_status,
+    extractedData: row.extraction_json ? JSON.parse(String(row.extraction_json)) : null,
+    validationErrors: row.validation_errors_json ? JSON.parse(String(row.validation_errors_json)) : [],
+    createdAt: row.created_at })));
+});
+app.get('/api/tickets/:id/documents/:documentId/file', requireAdvisor, (request, response) => {
+  const ticket = findOwnedTicket(request.params.id, sessionUser(request)!.id);
+  if (!ticket) { response.status(404).json({ error: 'Solicitud no encontrada' }); return; }
+  const row = db.prepare('SELECT file_name, mime_type, internal_path FROM documents WHERE id = ? AND request_id = ?')
+    .get(request.params.documentId, ticket.id) as { file_name: string | null; mime_type: string | null; internal_path: string | null } | undefined;
+  if (!row?.internal_path) { response.status(404).json({ error: 'Archivo no disponible' }); return; }
+  const dataRoot = resolve(process.env.APP_DATA_DIR || './data');
+  const path = resolve(dataRoot, row.internal_path);
+  const relativePath = relative(resolve(dataRoot, 'uploads'), path);
+  if (!relativePath || relativePath.startsWith('..') || isAbsolute(relativePath)) { response.status(400).json({ error: 'Ruta de archivo inválida' }); return; }
+  try {
+    response.setHeader('Content-Type', row.mime_type || 'application/octet-stream');
+    response.setHeader('Content-Disposition', `attachment; filename="${(row.file_name || 'documento').replace(/["\r\n]/g, '_')}"`);
+    response.send(readFileSync(path));
+  } catch { response.status(404).json({ error: 'Archivo no disponible' }); }
+});
+app.delete('/api/tickets/:id/documents/:documentId', requireAdvisor, async (request, response) => {
+  const user = sessionUser(request)!;
+  const ticket = findOwnedTicket(request.params.id, user.id);
+  if (!ticket) { response.status(404).json({ error: 'Solicitud no encontrada' }); return; }
+  const document = db.prepare(`SELECT id, niva_document_id, person_id FROM documents WHERE id = ? AND request_id = ?`)
+    .get(request.params.documentId, ticket.id) as { id: string; niva_document_id: string | null; person_id: string | null } | undefined;
+  if (!document) { response.status(404).json({ error: 'Documento no encontrado' }); return; }
+  const nivaDocumentId = document.niva_document_id ?? (document.person_id
+    ? (db.prepare('SELECT niva_document_id FROM documents WHERE request_id = ? AND person_id = ? AND niva_document_id IS NOT NULL').get(ticket.id, document.person_id) as { niva_document_id: string } | undefined)?.niva_document_id
+    : null);
+  if (nivaDocumentId && ticket.niva_submission_id) {
+    try {
+      await nivaRequest(`/submissions/${encodeURIComponent(ticket.niva_submission_id)}/documents/${encodeURIComponent(nivaDocumentId)}`, { method: 'DELETE' });
+    } catch (error) {
+      response.status(error instanceof NivaError ? error.status : 502)
+        .json({ error: error instanceof Error ? error.message : 'No se pudo eliminar el documento de NIVA' });
+      return;
+    }
+  }
+  const rows = document.person_id
+    ? db.prepare('SELECT id, internal_path FROM documents WHERE request_id = ? AND person_id = ?').all(ticket.id, document.person_id) as Array<{ id: string; internal_path: string | null }>
+    : [{ id: document.id, internal_path: (db.prepare('SELECT internal_path FROM documents WHERE id = ?').get(document.id) as { internal_path: string | null }).internal_path }];
+  for (const row of rows) {
+    if (row.internal_path) { try { unlinkSync(resolve(process.env.APP_DATA_DIR || './data', row.internal_path)); } catch { /* File may already be missing. */ } }
+  }
+  const deleteRows = db.prepare('DELETE FROM documents WHERE request_id = ? AND id = ?');
+  for (const row of rows) deleteRows.run(ticket.id, row.id);
+  db.prepare(`INSERT INTO audit_events (id, request_id, actor_user_id, event_type, details_json, created_at)
+    VALUES (?, ?, ?, 'documento_eliminado', ?, ?)`).run(randomUUID(), ticket.id, user.id,
+    JSON.stringify({ localDocumentId: document.id, nivaDocumentId }), new Date().toISOString());
+  response.status(204).end();
+});
+app.post('/api/tickets/:id/documents/rpc/:documentId/import', requireAdvisor, async (request, response) => {
+  const user = sessionUser(request)!;
+  const ticket = findOwnedTicket(request.params.id, user.id);
+  if (!ticket) { response.status(404).json({ error: 'Solicitud no encontrada' }); return; }
+  if (ticket.status !== 'en_captura' || !ticket.niva_submission_id) {
+    response.status(409).json({ error: 'La solicitud debe tener una submission activa en captura' }); return;
+  }
+  const profile = rpcResult(ticket.id).profile;
+  const rpcDocument = profile?.documents?.find((item) => item.id === request.params.documentId);
+  const documentClass = classifyRpcDocumentType(rpcDocument?.document_type);
+  if (!rpcDocument || !documentClass || !request.params.documentId.startsWith('mxd_')) {
+    response.status(400).json({ error: 'El documento no pertenece al perfil RPC o su clasificación requiere revisión' }); return;
+  }
+  const existing = db.prepare('SELECT * FROM documents WHERE rpc_document_id = ?').get(request.params.documentId) as Record<string, unknown> | undefined;
+  if (existing?.request_id === ticket.id && existing.status === 'valido') {
+    response.json({ id: existing.id, class: existing.class, status: existing.status, validationStatus: existing.validation_status }); return;
+  }
+  const flightKey = `${ticket.id}:${request.params.documentId}`;
+  const running = rpcDocumentFlights.get(flightKey);
+  if (running) { try { response.json(await running); } catch (error) { response.status(error instanceof NivaError ? error.status : 502).json({ error: error instanceof Error ? error.message : 'No se pudo importar el documento' }); } return; }
+  const operation = (async () => {
+    const downloaded = await downloadRpcFile(request.params.documentId);
+    if (!downloaded.contentType.toLowerCase().includes('pdf')) throw new NivaError(415, 'El archivo del RPC no es PDF');
+    const mapping = documentUploadTypes[documentClass as DocumentClass];
+    const fileName = `${documentClass}-${request.params.documentId}.pdf`;
+    const relativePath = `uploads/${randomUUID()}.pdf`;
+    const fullPath = resolve(process.env.APP_DATA_DIR || './data', relativePath);
+    mkdirSync(resolve(fullPath, '..'), { recursive: true });
+    writeFileSync(fullPath, downloaded.bytes, { flag: 'wx' });
+    let uploaded: Record<string, unknown>;
+    try {
+      uploaded = await uploadNivaFile(ticket.niva_submission_id!, {
+        country_code: 'mx', document_type: mapping.nivaType, document_subtype: mapping.nivaSubtype,
+        external_id: request.params.documentId,
+      }, fileName, downloaded.contentType, downloaded.bytes);
+    } catch (error) {
+      try { unlinkSync(fullPath); } catch { /* Preserve the primary upload error. */ }
+      throw error;
+    }
+    const validationStatus = nonempty(uploaded.validation_status);
+    const valid = validationStatus === 'valid';
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    db.prepare(`INSERT INTO documents (id, request_id, source, class, niva_type, niva_subtype,
+      rpc_document_id, niva_document_id, file_name, mime_type, file_size, internal_path, status,
+      validation_status, validation_errors_json, extraction_json, parent_document_id, created_at, updated_at)
+      VALUES (?, ?, 'rpc', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(rpc_document_id) DO UPDATE SET niva_document_id=excluded.niva_document_id,
+      file_name=excluded.file_name, mime_type=excluded.mime_type, file_size=excluded.file_size,
+      internal_path=excluded.internal_path, status=excluded.status, validation_status=excluded.validation_status,
+      validation_errors_json=excluded.validation_errors_json, extraction_json=excluded.extraction_json,
+      parent_document_id=excluded.parent_document_id, updated_at=excluded.updated_at`).run(
+      id, ticket.id, documentClass, mapping.nivaType, mapping.nivaSubtype, request.params.documentId,
+      nonempty(uploaded.id), fileName, downloaded.contentType, downloaded.bytes.length, relativePath,
+      valid ? 'valido' : 'invalido', validationStatus,
+      JSON.stringify(uploaded.validation_errors ?? []), JSON.stringify(uploaded.data ?? null),
+      nonempty(uploaded.parent_document_id), now, now,
+    );
+    db.prepare(`INSERT INTO audit_events (id, request_id, actor_user_id, event_type, details_json, created_at)
+      VALUES (?, ?, ?, 'documento_rpc_importado', ?, ?)`).run(randomUUID(), ticket.id, user.id,
+      JSON.stringify({ rpcDocumentId: request.params.documentId, nivaDocumentId: uploaded.id, documentClass, valid }), now);
+    return { nivaDocumentId: uploaded.id, class: documentClass, status: valid ? 'valido' : 'invalido', validationStatus };
+  })();
+  rpcDocumentFlights.set(flightKey, operation);
+  try { response.status(201).json(await operation); }
+  catch (error) { response.status(error instanceof NivaError ? error.status : 502).json({ error: error instanceof Error ? error.message : 'No se pudo importar el documento' }); }
+  finally { rpcDocumentFlights.delete(flightKey); }
+});
+
+app.post('/api/tickets/:id/documents', requireAdvisor, async (request, response) => {
+  const user = sessionUser(request)!;
+  const ticket = findOwnedTicket(request.params.id, user.id);
+  if (!ticket) { response.status(404).json({ error: 'Solicitud no encontrada' }); return; }
+  if (ticket.status !== 'en_captura' || !ticket.niva_submission_id) {
+    response.status(409).json({ error: 'La solicitud debe tener una submission activa en captura' }); return;
+  }
+  const input = request.body as { documentClass?: unknown; ineMode?: unknown; files?: unknown };
+  const documentClass = input?.documentClass;
+  if (typeof documentClass !== 'string' || !Object.hasOwn(documentUploadTypes, documentClass)) {
+    response.status(400).json({ error: 'Tipo de documento no válido' }); return;
+  }
+  const ineMode = input?.ineMode;
+  const expectedFiles = documentClass === 'ine' && ineMode === 'separate' ? 2 : 1;
+  if (documentClass === 'ine' && ineMode !== 'single' && ineMode !== 'separate') {
+    response.status(400).json({ error: 'Selecciona si la INE está en un archivo o en dos lados separados' }); return;
+  }
+  if (!Array.isArray(input.files) || input.files.length !== expectedFiles) {
+    response.status(400).json({ error: documentClass === 'ine' ? (ineMode === 'separate' ? 'Selecciona frente y reverso del INE' : 'Selecciona un archivo con ambos lados de la INE') : 'Selecciona un archivo' }); return;
+  }
+  const files: Array<{ name: string; type: string; bytes: Buffer }> = [];
+  let totalSize = 0;
+  for (const value of input.files) {
+    if (!isRecord(value) || typeof value.name !== 'string' || typeof value.type !== 'string' || typeof value.contents !== 'string' ||
+      !/^[\w .()\-]{1,180}$/.test(value.name) || !/^(application\/pdf|image\/(jpeg|png|webp))$/i.test(value.type) ||
+      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value.contents)) {
+      response.status(400).json({ error: 'Archivo inválido. Usa PDF, JPG, PNG o WEBP.' }); return;
+    }
+    const bytes = Buffer.from(value.contents, 'base64'); totalSize += bytes.length;
+    if (!bytes.length || bytes.length > 12 * 1024 * 1024) { response.status(413).json({ error: 'Cada archivo debe pesar máximo 12 MB' }); return; }
+    files.push({ name: value.name, type: value.type, bytes });
+  }
+  if (totalSize > 20 * 1024 * 1024) { response.status(413).json({ error: 'El conjunto de archivos debe pesar máximo 20 MB' }); return; }
+  const mapping = documentUploadTypes[documentClass as DocumentClass];
+  const flightKey = `${ticket.id}:manual:${documentClass}:${files.map((file) => `${file.name}:${file.bytes.length}`).join('|')}`;
+  if (rpcDocumentFlights.has(flightKey)) { response.status(409).json({ error: 'La carga ya está en proceso' }); return; }
+  const operation = (async () => {
+    const fields: Record<string, string> = { country_code: 'mx', document_type: mapping.nivaType, document_subtype: mapping.nivaSubtype };
+    if (documentClass === 'ine') fields.sides = 'both';
+    const uploaded = await uploadNivaFile(ticket.niva_submission_id!, fields, files[0].name, files[0].type, files[0].bytes,
+      files.slice(1).map((file) => ({ fileName: file.name, contentType: file.type, bytes: file.bytes })));
+    const relativePath = `uploads/${randomUUID()}`;
+    const fullPath = resolve(process.env.APP_DATA_DIR || './data', relativePath);
+    mkdirSync(resolve(fullPath, '..'), { recursive: true });
+    writeFileSync(fullPath, files[0].bytes, { flag: 'wx' });
+    const validationStatus = nonempty(uploaded.validation_status); const valid = validationStatus === 'valid';
+    const now = new Date().toISOString(); const id = randomUUID();
+    const personId = files.length === 2 ? randomUUID() : null;
+    db.prepare(`INSERT INTO documents (id, request_id, source, class, niva_type, niva_subtype, niva_document_id, person_id,
+      file_name, mime_type, file_size, internal_path, status, validation_status, validation_errors_json,
+      extraction_json, parent_document_id, created_at, updated_at) VALUES (?, ?, 'upload', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      id, ticket.id, documentClass, mapping.nivaType, mapping.nivaSubtype, nonempty(uploaded.id), personId, files[0].name,
+      files[0].type, files[0].bytes.length, relativePath, valid ? 'valido' : 'invalido', validationStatus,
+      JSON.stringify(uploaded.validation_errors ?? []), JSON.stringify(uploaded.data ?? null), nonempty(uploaded.parent_document_id), now, now);
+    if (files.length === 2) {
+      const backPath = `uploads/${randomUUID()}`;
+      const backFullPath = resolve(process.env.APP_DATA_DIR || './data', backPath);
+      writeFileSync(backFullPath, files[1].bytes, { flag: 'wx' });
+      db.prepare(`INSERT INTO documents (id, request_id, source, class, niva_type, niva_subtype, person_id, file_name,
+        mime_type, file_size, internal_path, status, validation_status, validation_errors_json, extraction_json,
+        parent_document_id, created_at, updated_at) VALUES (?, ?, 'upload', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        randomUUID(), ticket.id, documentClass, mapping.nivaType, mapping.nivaSubtype, personId, files[1].name,
+        files[1].type, files[1].bytes.length, backPath, valid ? 'valido' : 'invalido', validationStatus,
+        JSON.stringify(uploaded.validation_errors ?? []), JSON.stringify(uploaded.data ?? null), nonempty(uploaded.parent_document_id), now, now);
+    }
+    db.prepare(`INSERT INTO audit_events (id, request_id, actor_user_id, event_type, details_json, created_at)
+      VALUES (?, ?, ?, 'documento_cargado', ?, ?)`).run(randomUUID(), ticket.id, user.id,
+      JSON.stringify({ nivaDocumentId: uploaded.id, documentClass, fileNames: files.map((file) => file.name), valid }), now);
+    return { nivaDocumentId: uploaded.id, class: documentClass, status: valid ? 'valido' : 'invalido', validationStatus };
+  })();
+  rpcDocumentFlights.set(flightKey, operation);
+  try { response.status(201).json(await operation); }
+  catch (error) { response.status(error instanceof NivaError ? error.status : 502).json({ error: error instanceof Error ? error.message : 'No se pudo cargar el documento' }); }
+  finally { rpcDocumentFlights.delete(flightKey); }
 });
 
 app.get('/api/hello', (_request, response) => {

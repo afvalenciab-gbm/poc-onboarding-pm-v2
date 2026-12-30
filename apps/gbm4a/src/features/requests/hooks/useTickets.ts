@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { createContinuation, createSubmission, createTicket, deleteTicket, getRpc, getTicket, listTickets, lookupRpc, revokeContinuation, updateTicket } from '../api/tickets';
+import { createContinuation, createSubmission, createTicket, deleteTicket, getRpc, getTicket, listTickets, lookupRpc, revokeContinuation, updateTicket, listDocuments, importRpcDocument, uploadManualDocument, deleteDocument } from '../api/tickets';
 
 export const ticketKeys = {
   all: ['tickets'] as const,
@@ -54,6 +54,24 @@ export function useUpdateTicket() {
 }
 export function useRpc(id: string) {
   return useQuery({ queryKey: ['rpc', id], queryFn: () => getRpc(id) });
+}
+export function useDocuments(id: string) {
+  return useQuery({ queryKey: ['documents', id], queryFn: () => listDocuments(id) });
+}
+export function useImportRpcDocument(id: string) {
+  const client = useQueryClient();
+  return useMutation({ mutationFn: ({ documentId }: { documentId: string }) => importRpcDocument(id, documentId),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['documents', id] }) });
+}
+export function useUploadManualDocument(id: string) {
+  const client = useQueryClient();
+  return useMutation({ mutationFn: uploadManualDocument.bind(null, id),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['documents', id] }) });
+}
+export function useDeleteDocument(id: string) {
+  const client = useQueryClient();
+  return useMutation({ mutationFn: (documentId: string) => deleteDocument(id, documentId),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['documents', id] }) });
 }
 export function useLookupRpc() {
   const client = useQueryClient();

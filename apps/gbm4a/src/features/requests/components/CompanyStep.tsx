@@ -93,9 +93,8 @@ function profileSections(profile: RpcProfile, ticket: TicketSummary) {
   return { general, register, owners, representatives, documents };
 }
 
-export function CompanyStep({ ticket, onContinue, onBack }: { ticket: TicketSummary; onContinue: (ticket: TicketSummary) => void; onBack: () => void }) {
+export function CompanyStep({ ticket, lookup, onContinue, onBack }: { ticket: TicketSummary; lookup: ReturnType<typeof useLookupRpc>; onContinue: (ticket: TicketSummary) => void; onBack: () => void }) {
   const rpc = useRpc(ticket.id);
-  const lookup = useLookupRpc();
   const submission = useCreateSubmission();
   const requested = useRef(false);
   const [legalName, setLegalName] = useState(ticket.manualLegalName ?? '');
@@ -139,7 +138,6 @@ export function CompanyStep({ ticket, onContinue, onBack }: { ticket: TicketSumm
     <div className="company-actions">
       <div className="company-back-actions">
         <Button type="button" variant="secondary" onClick={onBack}><span className="company-button-arrow" aria-hidden="true">←</span> Atrás</Button>
-        {(result?.status === 'pendiente' || result?.status === 'error' || lookup.isError) && <Button type="button" variant="secondary" disabled={lookup.isPending} onClick={() => lookup.mutate(ticket.id)}>{lookup.isPending ? 'Consultando…' : 'Reintentar consulta'}</Button>}
       </div>
       <Button type="button" variant="primary" disabled={!ready || (needsLegalName && !legalName.trim()) || submission.isPending} onClick={() => void continueToDocuments()}>
         {submission.isPending ? 'Creando submission…' : <>Continuar <span className="company-button-arrow" aria-hidden="true">→</span></>}

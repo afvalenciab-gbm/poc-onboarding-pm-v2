@@ -168,6 +168,37 @@ export interface DocumentDto {
   extractedData: unknown;
   createdAt: string;
 }
+
+export interface DocumentRequirement {
+  class: DocumentClass;
+  label: string;
+  nivaType: string;
+  nivaSubtype: string;
+  coveredByRpc: boolean;
+  rpcDocuments: Array<{ id: string | null; documentType: string; deedNumber: string | null; status: 'available' | 'unavailable' | 'uncertain' }>;
+  uploadedDocuments: DocumentDto[];
+  status: 'covered' | 'pending' | 'rpc_unavailable' | 'rpc_uncertain';
+}
+
+export const documentUploadTypes: Record<DocumentClass, { label: string; nivaType: string; nivaSubtype: string }> = {
+  acta_constitutiva: { label: 'Acta constitutiva', nivaType: 'formation', nivaSubtype: 'acta_constitutiva' },
+  acta_asamblea: { label: 'Acta de asamblea', nivaType: 'corporate_resolution', nivaSubtype: 'acta_asamblea' },
+  poderes: { label: 'Poderes notariales', nivaType: 'power_of_attorney', nivaSubtype: 'poderes' },
+  csf: { label: 'Constancia de Situación Fiscal (CSF)', nivaType: 'tax_registration', nivaSubtype: 'csf' },
+  estado_cuenta: { label: 'Estado de cuenta bancario', nivaType: 'bank_statement', nivaSubtype: 'bank_statement' },
+  domicilio: { label: 'Comprobante de domicilio', nivaType: 'address_proof', nivaSubtype: 'utility_bill' },
+  ine: { label: 'INE', nivaType: 'photo_identification', nivaSubtype: 'ine' },
+};
+
+/** RPC names are trámite labels; only explicit, high confidence aliases cover a requirement. */
+export function classifyRpcDocumentType(value: unknown): DocumentClass | null {
+  if (typeof value !== 'string') return null;
+  const normalized = value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (/\bm\s*4\b/.test(normalized) || /constitucion\s+de\s+sociedad/.test(normalized)) return 'acta_constitutiva';
+  if (/\bm\s*2\b/.test(normalized) || /\bm\s*1\b/.test(normalized) || /asamblea|sesion\s+de\s+consejo/.test(normalized)) return 'acta_asamblea';
+  if (/\bm\s*10\b/.test(normalized) || /\bm\s*28\b/.test(normalized) || /poder/.test(normalized)) return 'poderes';
+  return null;
+}
 export function isLoginInput(value: unknown): value is LoginInput {
   if (!value || typeof value !== 'object') return false;
   const input = value as Record<string, unknown>;

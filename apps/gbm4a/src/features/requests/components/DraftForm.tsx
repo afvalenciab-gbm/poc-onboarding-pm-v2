@@ -3,8 +3,9 @@ import { Button } from '@gbm/starman/button';
 import { Card } from '@gbm/starman/card';
 import { Typography } from '@gbm/starman/typography';
 import { isMoralRfc, profilerOptions, supportedProfiler, type DraftInput, type TicketSummary } from '@onboarding/contracts';
-import { useCreateContinuation, useCreateTicket, useRevokeContinuation, useUpdateTicket } from '../hooks/useTickets';
+import { useCreateContinuation, useCreateTicket, useLookupRpc, useRevokeContinuation, useUpdateTicket } from '../hooks/useTickets';
 import { CompanyStep } from './CompanyStep';
+import { DocumentsStep } from './DocumentsStep';
 
 const draftKeyName = 'gbm4a_draft_creation_key';
 function creationKey(): string {
@@ -33,6 +34,7 @@ export function DraftForm({ ticket, onSaved, onBack }: {
   const currentStep = ticket?.currentStep === 'documentos' ? 'documentos' : 'rpc';
   const create = useCreateTicket();
   const update = useUpdateTicket();
+  const lookup = useLookupRpc();
   const saving = create.isPending || update.isPending;
   const error = create.error ?? update.error;
 
@@ -71,9 +73,12 @@ export function DraftForm({ ticket, onSaved, onBack }: {
       </div>
     </div>
     <Card variant="light" className="detail-card draft-card">
-      <header className="draft-card-heading">
+      <header className={`draft-card-heading${visibleStep === 1 ? ' draft-card-heading-rpc' : ''}`}>
         <span className="draft-step-label">PASO {visibleStep + 1} DE 4</span>
         <Typography variant="h2">{visibleStep === 0 ? 'Perfilamiento de la solicitud' : stepTitle}</Typography>
+        {visibleStep === 1 && ticket && <Button className="draft-heading-retry" type="button" variant="secondary" disabled={lookup.isPending} onClick={() => lookup.mutate(ticket.id)}>
+          {lookup.isPending ? 'Buscando en RPC…' : 'Reintentar búsqueda en RPC'}
+        </Button>}
         {visibleStep === 0 && <p>Cuéntanos qué tipo de apertura necesitas para preparar el expediente.</p>}
       </header>
       {visibleStep === 0 && <form onSubmit={submit} className="draft-fields">
@@ -104,12 +109,10 @@ export function DraftForm({ ticket, onSaved, onBack }: {
             </Button>
           </div>
       </form>}
-      {visibleStep === 1 && ticket && <CompanyStep ticket={ticket} onBack={() => setActiveStep(0)} onContinue={(saved) => { setSubmissionId(saved.nivaSubmissionId); setActiveStep(2); }} />}
-      {visibleStep === 2 && ticket && <div className="documents-intro">
-        <h3>Expediente documental</h3>
-        <p>La submission <strong>{submissionId ?? ticket.nivaSubmissionId}</strong> está disponible para el expediente.</p>
-        <p>La carga y validación de documentos se incorporará en el Bloque 5.</p>
-      </div>}
+      {visibleStep === 1 && ticket && <CompanyStep ticket={ticket} lookup={lookup} onBack={() => setActiveStep(0)} onContinue={(saved) => { setSubmissionId(saved.nivaSubmissionId); setActiveStep(2); }} />}
+      {visibleStep === 2 && ticket && <DocumentsStep ticket={ticket} submissionId={submissionId ?? ticket.nivaSubmissionId}
+        onBack={() => setActiveStep(1)} onContinue={() => setActiveStep(3)} />}
+      {visibleStep === 3 && <div className="company-actions"><Button type="button" variant="secondary" onClick={() => setActiveStep(2)}>← Atrás</Button><Button type="button" variant="primary" onClick={onBack}>Continuar →</Button></div>}
     </Card>
     {ticket && <div hidden={visibleStep === 0}><ContinuationCard ticketId={ticket.id} /></div>}
   </>;
