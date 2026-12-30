@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { createContinuation, createTicket, deleteTicket, getTicket, listTickets, revokeContinuation, updateTicket } from '../api/tickets';
+import { createContinuation, createSubmission, createTicket, deleteTicket, getRpc, getTicket, listTickets, lookupRpc, revokeContinuation, updateTicket } from '../api/tickets';
 
 export const ticketKeys = {
   all: ['tickets'] as const,
@@ -45,6 +45,29 @@ export function useCreateTicket() {
 export function useUpdateTicket() {
   const client = useQueryClient();
   return useMutation({ mutationFn: ({ id, input }: { id: string; input: Parameters<typeof updateTicket>[1] }) => updateTicket(id, input),
+    onSuccess: (ticket) => {
+      client.setQueryData(ticketKeys.detail(ticket.id), ticket);
+      void client.invalidateQueries({ queryKey: ['rpc', ticket.id] });
+      void client.invalidateQueries({ queryKey: ticketKeys.all });
+    },
+  });
+}
+export function useRpc(id: string) {
+  return useQuery({ queryKey: ['rpc', id], queryFn: () => getRpc(id) });
+}
+export function useLookupRpc() {
+  const client = useQueryClient();
+  return useMutation({ mutationFn: lookupRpc, onSuccess: async (_result, id) => {
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ['rpc', id] }),
+      client.invalidateQueries({ queryKey: ticketKeys.detail(id) }),
+      client.invalidateQueries({ queryKey: ticketKeys.all }),
+    ]);
+  } });
+}
+export function useCreateSubmission() {
+  const client = useQueryClient();
+  return useMutation({ mutationFn: ({ id, legalName }: { id: string; legalName: string }) => createSubmission(id, legalName),
     onSuccess: (ticket) => {
       client.setQueryData(ticketKeys.detail(ticket.id), ticket);
       void client.invalidateQueries({ queryKey: ticketKeys.all });

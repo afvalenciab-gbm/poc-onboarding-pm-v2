@@ -1,5 +1,6 @@
 import express from 'express';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { loadEnvFile } from 'node:process';
 import { unlinkSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { openDatabase, seedAdvisor, verifyPassword } from '@onboarding/database';
@@ -10,7 +11,16 @@ import {
   type Advisor,
   type TicketListResponse,
   type TicketSummary,
+  type RpcResult,
+  type RpcProfile,
 } from '@onboarding/contracts';
+import { isRecord, nivaRequest, NivaError, nonempty } from './niva';
+
+try {
+  loadEnvFile(resolve(__dirname, '../../../.env'));
+} catch (error) {
+  if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+}
 
 const app = express();
 const port = Number(process.env.API_PORT ?? 3001);
@@ -46,6 +56,7 @@ type TicketRow = {
   creator_name: string;
   assignee_name: string | null;
   rpc_response_json: string | null;
+  manual_legal_name: string | null;
 };
 const ticketSelect = `SELECT r.*,
   creator.first_name || ' ' || creator.last_name AS creator_name,
@@ -86,6 +97,7 @@ function ticketSummary(row: TicketRow): TicketSummary {
     updatedAt: row.updated_at,
     closedAt: row.closed_at,
     companyName,
+    manualLegalName: row.manual_legal_name,
     creatorName: row.creator_name,
     assigneeName: row.assignee_name,
   };
@@ -244,12 +256,17 @@ app.delete('/api/tickets/:id', requireAdvisor, (request, response) => {
 });
 function saveDraft(id: string, body: unknown, actorId: string | null): TicketRow | undefined {
   if (!isDraftInput(body)) return undefined;
-  const row = db.prepare('SELECT status, niva_submission_id FROM requests WHERE id = ?')
-    .get(id);
+  const row = db.prepare('SELECT status, niva_submission_id, rfc FROM requests WHERE id = ?')
+    .get(id) as { status: string; niva_submission_id: string | null; rfc: string } | undefined;
   if (!row || row.status !== 'en_captura' || row.niva_submission_id) return undefined;
   const now = new Date().toISOString();
   db.exec('BEGIN');
   try {
+    if (row.rfc !== normalizeRfc(body.rfc)) {
+      db.prepare('DELETE FROM rpc_profiles WHERE request_id = ?').run(id);
+      db.prepare(`UPDATE requests SET rpc_status = 'sin_consultar', niva_company_id = NULL,
+        manual_legal_name = NULL WHERE id = ?`).run(id);
+    }
     db.prepare(`UPDATE requests SET rfc = ?, customer_email = ?, profiler_json = ?,
       current_step = ?, updated_at = ? WHERE id = ?`).run(
       normalizeRfc(body.rfc), body.customerEmail.trim().toLowerCase(),
@@ -398,6 +415,170 @@ app.patch('/api/continuations/:token/draft', (request, response) => {
   }
   response.setHeader('Cache-Control', 'no-store');
   response.json({ ticket: ticketSummary(updated), allowedSteps: ['rpc', 'documentos'] });
+});
+
+function rpcResult(id: string): RpcResult {
+  const row = db.prepare(`SELECT status, response_json, queried_at, error_json
+    FROM rpc_profiles WHERE request_id = ?`).get(id) as {
+      status: RpcResult['status']; response_json: string | null; queried_at: string | null; error_json: string | null;
+    } | undefined;
+  const savedError = row?.error_json ? JSON.parse(row.error_json) as { message?: string; retryAfterSeconds?: number } : null;
+  return {
+    status: row?.status ?? 'sin_consultar',
+    profile: row?.response_json ? JSON.parse(row.response_json) as RpcProfile : null,
+    queriedAt: row?.queried_at ?? null,
+    error: savedError?.message ?? null,
+    retryAfterSeconds: savedError?.retryAfterSeconds ?? null,
+  };
+}
+function persistRpc(id: string, status: RpcResult['status'], profile: RpcProfile | null,
+  error: { message: string; retryAfterSeconds?: number } | null, actorId: string) {
+  const now = new Date().toISOString();
+  db.exec('BEGIN');
+  try {
+    db.prepare(`INSERT INTO rpc_profiles (request_id, response_json, response_type, queried_at, status, error_json)
+      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(request_id) DO UPDATE SET
+      response_json = excluded.response_json, response_type = excluded.response_type,
+      queried_at = excluded.queried_at, status = excluded.status, error_json = excluded.error_json`).run(
+      id, profile ? JSON.stringify(profile) : null,
+      status === 'completa' || status === 'parcial' ? status : null,
+      now, status, error ? JSON.stringify(error) : null,
+    );
+    db.prepare(`UPDATE requests SET rpc_status = ?, niva_company_id = ?, updated_at = ? WHERE id = ?`).run(
+      status, profile ? nonempty(profile.id) : null, now, id,
+    );
+    db.prepare(`INSERT INTO audit_events (id, request_id, actor_user_id, event_type, details_json, created_at)
+      VALUES (?, ?, ?, 'consulta_rpc', ?, ?)`).run(randomUUID(), id, actorId, JSON.stringify({ status }), now);
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+const rpcFlights = new Map<string, Promise<RpcResult>>();
+async function lookupRpc(row: TicketRow, userId: string): Promise<RpcResult> {
+  const existing = rpcFlights.get(row.id);
+  if (existing) return existing;
+  const operation = (async () => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const result = await nivaRequest(`/rpc/companies/lookup?rfc=${encodeURIComponent(row.rfc)}&fast=false`);
+        if (result.status === 202) {
+          persistRpc(row.id, 'pendiente', null, null, userId);
+          return rpcResult(row.id);
+        }
+        if (!isRecord(result.payload)) throw new NivaError(502, 'NIVA devolvió un perfil inválido');
+        const profile = result.payload as RpcProfile;
+        const complete = isRecord(profile.registration_details) && isRecord(profile.tax_status)
+          && Array.isArray(profile.owners) && Array.isArray(profile.legal_representatives)
+          && Array.isArray(profile.documents);
+        persistRpc(row.id, complete ? 'completa' : 'parcial', profile, null, userId);
+        return rpcResult(row.id);
+      } catch (e) {
+        const error = e instanceof NivaError ? e : new NivaError(502, 'Error inesperado al consultar NIVA');
+        if (error.status === 503 && attempt < 2 && (error.retryAfterSeconds ?? 0) <= 30) {
+          await new Promise((resolveDelay) => setTimeout(resolveDelay, (error.retryAfterSeconds ?? 2) * 1000));
+          continue;
+        }
+        if (error.status === 504 && attempt < 1) continue;
+        const message = error.status === 422 && /multiple companies/i.test(error.message)
+          ? 'Hay varias empresas para este RFC. La resolución por ID está pendiente; no se puede continuar automáticamente.'
+          : error.message;
+        persistRpc(row.id, error.status === 404 ? 'ausente' : 'error', null,
+          { message, retryAfterSeconds: error.retryAfterSeconds }, userId);
+        return rpcResult(row.id);
+      }
+    }
+    return rpcResult(row.id);
+  })();
+  rpcFlights.set(row.id, operation);
+  try { return await operation; } finally { rpcFlights.delete(row.id); }
+}
+app.get('/api/tickets/:id/rpc', requireAdvisor, (request, response) => {
+  const row = findOwnedTicket(request.params.id, sessionUser(request)!.id);
+  if (!row) { response.status(404).json({ error: 'Solicitud no encontrada' }); return; }
+  response.json(rpcResult(row.id));
+});
+app.post('/api/tickets/:id/rpc/lookup', requireAdvisor, async (request, response) => {
+  const user = sessionUser(request)!;
+  const row = findOwnedTicket(request.params.id, user.id);
+  if (!row) { response.status(404).json({ error: 'Solicitud no encontrada' }); return; }
+  if (row.status !== 'en_captura' || row.niva_submission_id) {
+    response.status(409).json({ error: 'La consulta RPC ya no está disponible' }); return;
+  }
+  try { response.json(await lookupRpc(row, user.id)); }
+  catch { response.status(500).json({ error: 'No se pudo guardar la consulta RPC' }); }
+});
+
+type SubmissionReply = { id: string; status: string };
+const submissionFlights = new Map<string, Promise<TicketSummary>>();
+async function createSubmission(row: TicketRow, user: UserRow, manualLegalName: string | null): Promise<TicketSummary> {
+  const running = submissionFlights.get(row.id);
+  if (running) return running;
+  const operation = (async () => {
+    const latest = findOwnedTicket(row.id, user.id)!;
+    if (latest.niva_submission_id) return ticketSummary(latest);
+    const rpc = rpcResult(row.id);
+    if (!['completa', 'parcial', 'ausente'].includes(rpc.status))
+      throw new NivaError(409, 'La consulta RPC debe terminar antes de continuar');
+    const legalName = nonempty(rpc.profile?.legal_name) ?? manualLegalName;
+    if (!legalName) throw new NivaError(400, 'Ingresa la razón social para continuar');
+    let submission: SubmissionReply | null = null;
+    try {
+      const found = await nivaRequest(`/submissions/${encodeURIComponent(row.id)}`, { timeoutMs: 20_000 });
+      if (isRecord(found.payload)) submission = found.payload as SubmissionReply;
+    } catch (e) {
+      if (!(e instanceof NivaError) || e.status !== 404) throw e;
+    }
+    if (!submission) {
+      try {
+        const created = await nivaRequest('/submissions', { method: 'POST', timeoutMs: 30_000,
+          body: {
+            country_code: 'mx', business_type: 'legal_entity', tax_id_number: row.rfc,
+            legal_name: legalName,
+            ...(nonempty(rpc.profile?.name) ? { trade_name: nonempty(rpc.profile?.name) } : {}),
+            external_id: row.id,
+            applicant: { first_name: user.first_name, last_name: user.last_name, email: user.email },
+          },
+        });
+        if (isRecord(created.payload)) submission = created.payload as SubmissionReply;
+      } catch (e) {
+        if (!(e instanceof NivaError) || ![422, 500, 502, 503, 504].includes(e.status)) throw e;
+        try {
+          const recovered = await nivaRequest(`/submissions/${encodeURIComponent(row.id)}`, { timeoutMs: 20_000 });
+          if (isRecord(recovered.payload)) submission = recovered.payload as SubmissionReply;
+        } catch { /* The caller can retry; external_id prevents another submission. */ }
+        if (!submission) throw e;
+      }
+    }
+    if (!submission || !nonempty(submission.id) || !submission.id.startsWith('sub_'))
+      throw new NivaError(502, 'NIVA no devolvió un ID de submission válido');
+    if (!submission.status || submission.status !== 'pending')
+      throw new NivaError(409, 'La submission recuperada no está pendiente');
+    const now = new Date().toISOString();
+    db.exec('BEGIN');
+    try {
+      db.prepare(`UPDATE requests SET niva_submission_id = ?, niva_status = 'pending',
+        manual_legal_name = ?, current_step = 'documentos', updated_at = ? WHERE id = ? AND niva_submission_id IS NULL`).run(
+        submission.id, nonempty(rpc.profile?.legal_name) ? null : legalName, now, row.id,
+      );
+      db.prepare(`INSERT INTO audit_events (id, request_id, actor_user_id, event_type, created_at)
+        VALUES (?, ?, ?, 'submission_creada', ?)`).run(randomUUID(), row.id, user.id, now);
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    return ticketSummary(findOwnedTicket(row.id, user.id)!);
+  })();
+  submissionFlights.set(row.id, operation);
+  try { return await operation; } finally { submissionFlights.delete(row.id); }
+}
+app.post('/api/tickets/:id/submission', requireAdvisor, async (request, response) => {
+  const user = sessionUser(request)!;
+  const row = findOwnedTicket(request.params.id, user.id);
+  if (!row) { response.status(404).json({ error: 'Solicitud no encontrada' }); return; }
+  if (row.status !== 'en_captura') { response.status(409).json({ error: 'La solicitud ya no está en captura' }); return; }
+  const legalName = request.body && typeof request.body.legalName === 'string'
+    ? nonempty(request.body.legalName) : null;
+  if (legalName && legalName.length > 255) { response.status(400).json({ error: 'Razón social demasiado larga' }); return; }
+  try { response.json(await createSubmission(row, user, legalName)); }
+  catch (e) { response.status(e instanceof NivaError && e.status < 500 ? e.status : 502)
+    .json({ error: e instanceof Error ? e.message : 'No se pudo crear la submission' }); }
 });
 
 app.get('/api/hello', (_request, response) => {

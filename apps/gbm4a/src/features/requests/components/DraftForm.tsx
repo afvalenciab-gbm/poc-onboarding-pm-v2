@@ -4,6 +4,7 @@ import { Card } from '@gbm/starman/card';
 import { Typography } from '@gbm/starman/typography';
 import { isMoralRfc, profilerOptions, supportedProfiler, type DraftInput, type TicketSummary } from '@onboarding/contracts';
 import { useCreateContinuation, useCreateTicket, useRevokeContinuation, useUpdateTicket } from '../hooks/useTickets';
+import { CompanyStep } from './CompanyStep';
 
 const draftKeyName = 'gbm4a_draft_creation_key';
 function creationKey(): string {
@@ -23,9 +24,10 @@ export function DraftForm({ ticket, onSaved, onBack }: {
   const [rfc, setRfc] = useState(ticket?.rfc ?? '');
   const [customerEmail, setCustomerEmail] = useState(ticket?.customerEmail ?? '');
   const [activeStep, setActiveStep] = useState(ticket?.currentStep === 'documentos' ? 2 : ticket ? 1 : 0);
+  const [submissionId, setSubmissionId] = useState(ticket?.nivaSubmissionId ?? null);
   const canContinue = isMoralRfc(rfc) && customerEmail.trim().length <= 254 &&
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail.trim());
-  const steps = ['Perfilamiento', 'Empresa', 'Documentos', 'Resumen'];
+  const steps = ['Perfilamiento', 'Entidad', 'Documentos', 'Resumen'];
   const visibleStep = ticket ? activeStep : 0;
   const stepTitle = steps[visibleStep];
   const currentStep = ticket?.currentStep === 'documentos' ? 'documentos' : 'rpc';
@@ -55,14 +57,14 @@ export function DraftForm({ ticket, onSaved, onBack }: {
   }
 
   return <>
-    <button className="text-action back-link draft-back-link" type="button" onClick={onBack}>← Volver</button>
+    <button className="text-action back-link draft-back-link" type="button" onClick={onBack}><span className="company-button-arrow" aria-hidden="true">←</span> Volver</button>
     <div className="draft-top">
       <Typography variant="h1">{ticket ? 'Continuar solicitud' : 'Nueva solicitud'}</Typography>
       <div className="draft-progress" aria-label={`Paso ${visibleStep + 1} de 4`}><span style={{ width: `${(visibleStep + 1) * 25}%` }} /></div>
       <div className="draft-steps" aria-label="Etapas de la solicitud">
         {steps.map((step, index) =>
           <div key={step} className={index === visibleStep ? 'current' : ''} aria-current={index === visibleStep ? 'step' : undefined}>
-            {ticket && index < 2 ? <button type="button" onClick={() => setActiveStep(index)}
+            {ticket && index < 2 && (index !== 0 || !ticket.nivaSubmissionId) ? <button type="button" onClick={() => setActiveStep(index)}
               aria-label={`Ir a ${step}`}><span>{index + 1}</span>{step}</button>
               : <><span>{index + 1}</span>{step}</>}
           </div>)}
@@ -92,16 +94,22 @@ export function DraftForm({ ticket, onSaved, onBack }: {
           </select></label>
           <label><span>Correo principal del cliente</span>
             <input type="email" value={customerEmail} onChange={(event) => setCustomerEmail(event.target.value)}
-              maxLength={254} placeholder="contacto@empresa.mx" required />
+              maxLength={254} placeholder="contacto@entidad.mx" required />
           </label>
           {error && <p className="error draft-wide" role="alert">{error.message}</p>}
           <div className="draft-actions draft-wide">
             <Button type="button" variant="secondary" onClick={onBack}>Cancelar</Button>
             <Button type="submit" variant="primary" disabled={saving || !canContinue}>
-              {saving ? 'Guardando…' : 'Guardar y continuar →'}
+              {saving ? 'Guardando…' : <>Continuar <span className="company-button-arrow" aria-hidden="true">→</span></>}
             </Button>
           </div>
       </form>}
+      {visibleStep === 1 && ticket && <CompanyStep ticket={ticket} onBack={() => setActiveStep(0)} onContinue={(saved) => { setSubmissionId(saved.nivaSubmissionId); setActiveStep(2); }} />}
+      {visibleStep === 2 && ticket && <div className="documents-intro">
+        <h3>Expediente documental</h3>
+        <p>La submission <strong>{submissionId ?? ticket.nivaSubmissionId}</strong> está disponible para el expediente.</p>
+        <p>La carga y validación de documentos se incorporará en el Bloque 5.</p>
+      </div>}
     </Card>
     {ticket && <div hidden={visibleStep === 0}><ContinuationCard ticketId={ticket.id} /></div>}
   </>;

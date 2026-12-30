@@ -88,6 +88,12 @@ export function openDatabase(dataDir = process.env.APP_DATA_DIR || './data'): Da
       INSERT INTO schema_migrations(version) VALUES (5);
       COMMIT;`);
   }
+  if (!db.prepare('SELECT version FROM schema_migrations WHERE version = 6').get()) {
+    db.exec(`BEGIN;
+      ALTER TABLE requests ADD COLUMN manual_legal_name TEXT;
+      INSERT INTO schema_migrations(version) VALUES (6);
+      COMMIT;`);
+  }
   const requestColumns = db.prepare('PRAGMA table_info(requests)').all() as Array<{ name: string }>;
   if (!requestColumns.some((column) => column.name === 'creation_key')) {
     db.exec('ALTER TABLE requests ADD COLUMN creation_key TEXT;');

@@ -114,9 +114,35 @@ export interface RequestDto {
 }
 export interface TicketSummary extends RequestDto {
   companyName: string | null;
+  manualLegalName: string | null;
   creatorName: string;
   assigneeName: string | null;
   closedAt: string | null;
+}
+export interface RpcProfile {
+  id?: string;
+  legal_name?: string;
+  name?: string;
+  tax_status?: { rfc?: string; status?: string };
+  entity_type?: string | null;
+  industry?: string[] | null;
+  incorporation_country?: string | null;
+  country_of_incorporation?: string | null;
+  incorporation_date?: string | null;
+  fiscal_address?: string | null;
+  tax_address?: string | null;
+  previous_legal_names?: string[];
+  registration_details?: Record<string, unknown>;
+  owners?: Array<Record<string, unknown>>;
+  legal_representatives?: Array<Record<string, unknown>>;
+  documents?: Array<Record<string, unknown>>;
+}
+export interface RpcResult {
+  status: RpcStatus;
+  profile: RpcProfile | null;
+  queriedAt: string | null;
+  error: string | null;
+  retryAfterSeconds: number | null;
 }
 export interface TicketCounts {
   open: number;

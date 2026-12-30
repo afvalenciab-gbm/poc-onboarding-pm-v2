@@ -1,4 +1,4 @@
-import type { ContinuationLinkResponse, DraftInput, TicketListResponse, TicketSummary } from '@onboarding/contracts';
+import type { ContinuationLinkResponse, DraftInput, RpcResult, TicketListResponse, TicketSummary } from '@onboarding/contracts';
 import { httpRequest } from '../../../shared/api/http';
 
 export function listTickets(rfc: string, signal?: AbortSignal): Promise<TicketListResponse> {
@@ -27,4 +27,15 @@ export function createContinuation(id: string): Promise<ContinuationLinkResponse
 }
 export function revokeContinuation(id: string): Promise<void> {
   return httpRequest<void>(`/tickets/${encodeURIComponent(id)}/continuation`, { method: 'DELETE' });
+}
+export function getRpc(id: string): Promise<RpcResult> {
+  return httpRequest<RpcResult>(`/tickets/${encodeURIComponent(id)}/rpc`);
+}
+export function lookupRpc(id: string): Promise<RpcResult> {
+  return httpRequest<RpcResult>(`/tickets/${encodeURIComponent(id)}/rpc/lookup`, { method: 'POST' });
+}
+export function createSubmission(id: string, legalName: string): Promise<TicketSummary> {
+  return httpRequest<TicketSummary>(`/tickets/${encodeURIComponent(id)}/submission`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ legalName }),
+  });
 }

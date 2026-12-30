@@ -38,7 +38,7 @@ function formatDate(value: string): string {
   const date = new Date(value.includes('T') ? value : `${value.replace(' ', 'T')}Z`);
   return Number.isNaN(date.getTime())
     ? value
-    : new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+    : new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Mexico_City' }).format(date);
 }
 
 function App() {
@@ -134,10 +134,9 @@ function App() {
               <Card className="stat-card"><span>Pendientes de mi lado</span><strong>{list?.counts.pendingMine ?? emptyCounts.pendingMine}</strong></Card>
             </div>
             <div className="list-toolbar">
-              <label className="search-field">Buscar por RFC
-                <input type="search" value={rfcSearch} maxLength={32} placeholder="Ingresa un RFC"
-                  onChange={(event) => setRfcSearch(event.target.value)} />
-              </label>
+              <input className="search-field" type="search" value={rfcSearch} maxLength={32}
+                aria-label="Buscar por RFC" placeholder="Ingresa un RFC"
+                onChange={(event) => setRfcSearch(event.target.value)} />
             </div>
             {tickets.isError ? <p className="error" role="alert">No se pudieron cargar las solicitudes. Intenta de nuevo.</p> : tickets.isPending ? <p role="status">Cargando solicitudes…</p> : list?.tickets.length ? (
               <div className="table-scroll"><Table className="tickets-table">
@@ -147,7 +146,7 @@ function App() {
                   <Table.Head align="left">Actualizado</Table.Head><Table.Head align="left" aria-label="Abrir solicitud" />
                 </Table.Row></Table.Header>
                 <Table.Body>{list.tickets.map((ticket) => <Table.Row key={ticket.id}>
-                  <Table.Cell align="left"><strong>{ticket.rfc}</strong>{ticket.companyName?.trim() && <small>{ticket.companyName.trim()}</small>}</Table.Cell>
+                  <Table.Cell align="left"><strong>{ticket.rfc}</strong>{ticket.companyName?.trim() && <small title={ticket.companyName.trim()}>{ticket.companyName.trim()}</small>}</Table.Cell>
                   <Table.Cell align="left"><Badge>{statusNames[ticket.status]}</Badge></Table.Cell>
                   <Table.Cell align="left">{ticket.nivaStatus ? nivaNames[ticket.nivaStatus] : 'Sin verificar'}</Table.Cell>
                   <Table.Cell align="left">{ticket.creatorName}</Table.Cell><Table.Cell align="left">{areaNames[ticket.area]}</Table.Cell>
@@ -193,7 +192,7 @@ function App() {
               </div>
               <Card className="detail-summary-card">
                 <dl className="detail-summary-fields">
-                  <div><dt>Empresa / RFC</dt><dd>{detail.companyName ? `${detail.companyName} · ` : ''}{detail.rfc}</dd></div>
+                  <div><dt>Entidad / RFC</dt><dd>{detail.companyName ? `${detail.companyName} · ` : ''}{detail.rfc}</dd></div>
                   <div><dt>Tipo de cliente</dt><dd>PM mexicana</dd></div>
                   <div><dt>Producto / subtipo</dt><dd>CIB · Sociedad mercantil</dd></div>
                   <div><dt>Área / responsable</dt><dd>{areaNames[detail.area]} · {detail.assigneeName || 'Sin asignar'}</dd></div>
