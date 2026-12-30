@@ -41,6 +41,59 @@ export function openDatabase(dataDir = process.env.APP_DATA_DIR || './data'): Da
       CREATE INDEX requests_creator_updated_idx ON requests(creator_user_id, updated_at DESC);
       INSERT INTO schema_migrations(version) VALUES (2); COMMIT;`);
   }
+  if (!db.prepare('SELECT version FROM schema_migrations WHERE version = 3').get()) {
+    db.exec(`BEGIN;
+      ALTER TABLE requests ADD COLUMN creation_key TEXT;
+      CREATE UNIQUE INDEX requests_creation_key_idx ON requests(creator_user_id, creation_key);
+      CREATE TABLE continuation_tokens (
+        token_hash TEXT PRIMARY KEY,
+        request_id TEXT NOT NULL REFERENCES requests(id),
+        expires_at TEXT NOT NULL,
+        revoked_at TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX continuation_request_idx ON continuation_tokens(request_id);
+      INSERT INTO schema_migrations(version) VALUES (3); COMMIT;`);
+  }
+  if (!db.prepare('SELECT version FROM schema_migrations WHERE version = 4').get()) {
+    const requestColumns = db.prepare('PRAGMA table_info(requests)').all() as Array<{ name: string }>;
+    db.exec('BEGIN;');
+    try {
+      if (!requestColumns.some((column) => column.name === 'creation_key')) {
+        db.exec('ALTER TABLE requests ADD COLUMN creation_key TEXT;');
+      }
+      db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS requests_creation_key_idx
+        ON requests(creator_user_id, creation_key);
+        INSERT INTO schema_migrations(version) VALUES (4);
+        COMMIT;`);
+    } catch (error) {
+      db.exec('ROLLBACK;');
+      throw error;
+    }
+  }
+  // Version 3 created continuation_tokens, but an existing database can have
+  // the migration recorded without the table (for example after an interrupted
+  // or manually repaired setup). Keep this repair as a later migration so
+  // those databases are fixed on the next API startup.
+  if (!db.prepare('SELECT version FROM schema_migrations WHERE version = 5').get()) {
+    db.exec(`BEGIN;
+      CREATE TABLE IF NOT EXISTS continuation_tokens (
+        token_hash TEXT PRIMARY KEY,
+        request_id TEXT NOT NULL REFERENCES requests(id),
+        expires_at TEXT NOT NULL,
+        revoked_at TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS continuation_request_idx ON continuation_tokens(request_id);
+      INSERT INTO schema_migrations(version) VALUES (5);
+      COMMIT;`);
+  }
+  const requestColumns = db.prepare('PRAGMA table_info(requests)').all() as Array<{ name: string }>;
+  if (!requestColumns.some((column) => column.name === 'creation_key')) {
+    db.exec('ALTER TABLE requests ADD COLUMN creation_key TEXT;');
+  }
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS requests_creation_key_idx
+    ON requests(creator_user_id, creation_key);`);
   return db;
 }
 

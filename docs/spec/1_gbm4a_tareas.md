@@ -54,8 +54,8 @@ Usar contratos compartidos en `packages/contracts` para DTO, validaciones y cat�
 
 ### 3. Primer formulario, borrador y enlace de continuación
 
-- [ ] **3.1** Construir formulario de RFC de persona moral (12 caracteres, mayúsculas), correo principal del cliente y perfilador con todas las opciones del documento funcional, habilitando solo la combinación definida. Al continuar, crear una sola vez el ticket UUID en `en_captura`, asignado al asesor creador, y persistir respuestas/avance para reanudar o editar antes de verificar. Guardar RFC y correo de empresa sin confundirlos con datos del asesor.
-- [ ] **3.2** Preparar enlace copiable de continuación para Sphere después de guardar el borrador y un contrato de API que permita reabrir el mismo ticket desde el paso RFC/RPC o documentos con una autorización de cliente apropiada (token opaco, revocable y sin datos sensibles en URL). No construir la pantalla de Sphere en esta etapa; probar aquí generación y resolución del enlace/contrato para su implementación posterior.
+- [x] **3.1** Construir formulario de RFC de persona moral (12 caracteres, mayúsculas), correo principal del cliente y perfilador con todas las opciones del documento funcional, habilitando solo la combinación definida. Al continuar, crear una sola vez el ticket UUID en `en_captura`, asignado al asesor creador, y persistir respuestas/avance para reanudar o editar antes de verificar. Guardar RFC y correo de empresa sin confundirlos con datos del asesor.
+- [x] **3.2** Preparar enlace copiable de continuación para Sphere después de guardar el borrador y un contrato de API que permita reabrir el mismo ticket desde el paso RFC/RPC o documentos con una autorización de cliente apropiada (token opaco, revocable y sin datos sensibles en URL). No construir la pantalla de Sphere en esta etapa; probar aquí generación y resolución del enlace/contrato para su implementación posterior.
 
 **Cierre:** doble clic o recarga no duplican ticket; el asesor recupera el borrador; combinaciones deshabilitadas no se aceptan en API; el enlace identifica el ticket sin exponer UUID como credencial suficiente ni datos personales.
 

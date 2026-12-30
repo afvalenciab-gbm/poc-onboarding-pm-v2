@@ -59,6 +59,42 @@ export interface Profiler {
   product: 'cib';
   companyType: 'sociedad_mercantil';
 }
+export const profilerOptions = {
+  nationality: [
+    { value: 'mx', label: 'PM Mexicana', enabled: true },
+    { value: 'foreign', label: 'PM Extranjera', enabled: false },
+    { value: 'trust', label: 'Fideicomiso', enabled: false },
+  ],
+  product: [
+    { value: 'cib', label: 'CIB', enabled: true },
+    { value: 'fx', label: 'FX', enabled: false },
+    { value: 'social_security', label: 'Previsión social', enabled: false },
+  ],
+  companyType: [
+    { value: 'sociedad_mercantil', label: 'Sociedad mercantil', enabled: true },
+    { value: 'fondo_ahorro', label: 'Fondo de ahorro', enabled: false },
+    { value: 'fondo_pensiones', label: 'Fondo de pensiones', enabled: false },
+    { value: 'caja_ahorro', label: 'Caja de ahorro', enabled: false },
+  ],
+} as const;
+export const supportedProfiler: Profiler = {
+  nationality: 'mx', product: 'cib', companyType: 'sociedad_mercantil',
+};
+export type DraftStep = 'rfc' | 'rpc' | 'documentos';
+export interface DraftInput {
+  rfc: string;
+  customerEmail: string;
+  profiler: Profiler;
+  currentStep?: DraftStep;
+}
+export interface ContinuationLinkResponse {
+  url: string;
+  expiresAt: string;
+}
+export interface ContinuationResponse {
+  ticket: RequestDto;
+  allowedSteps: DraftStep[];
+}
 export interface RequestDto {
   id: string;
   creatorUserId: string;
@@ -131,4 +167,14 @@ export function normalizeRfc(value: string): string {
 }
 export function isMoralRfc(value: string): boolean {
   return /^[A-ZÑ&]{3}\d{6}[A-Z0-9]{3}$/.test(normalizeRfc(value));
+}
+export function isDraftInput(value: unknown): value is DraftInput {
+  if (!value || typeof value !== 'object') return false;
+  const input = value as Record<string, unknown>;
+  return typeof input.rfc === 'string' && isMoralRfc(input.rfc) &&
+    typeof input.customerEmail === 'string' && input.customerEmail.length <= 254 &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.customerEmail.trim()) &&
+    isSupportedProfiler(input.profiler) &&
+    (input.currentStep === undefined || input.currentStep === 'rfc' ||
+      input.currentStep === 'rpc' || input.currentStep === 'documentos');
 }

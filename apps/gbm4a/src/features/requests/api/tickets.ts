@@ -1,4 +1,4 @@
-import type { TicketListResponse, TicketSummary } from '@onboarding/contracts';
+import type { ContinuationLinkResponse, DraftInput, TicketListResponse, TicketSummary } from '@onboarding/contracts';
 import { httpRequest } from '../../../shared/api/http';
 
 export function listTickets(rfc: string, signal?: AbortSignal): Promise<TicketListResponse> {
@@ -7,4 +7,24 @@ export function listTickets(rfc: string, signal?: AbortSignal): Promise<TicketLi
 
 export function getTicket(id: string, signal?: AbortSignal): Promise<TicketSummary> {
   return httpRequest<TicketSummary>(`/tickets/${encodeURIComponent(id)}`, { signal });
+}
+export function deleteTicket(id: string): Promise<void> {
+  return httpRequest<void>(`/tickets/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+export function createTicket(input: DraftInput, key: string): Promise<TicketSummary> {
+  return httpRequest<TicketSummary>('/tickets', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+    body: JSON.stringify(input),
+  });
+}
+export function updateTicket(id: string, input: DraftInput): Promise<TicketSummary> {
+  return httpRequest<TicketSummary>(`/tickets/${encodeURIComponent(id)}/draft`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  });
+}
+export function createContinuation(id: string): Promise<ContinuationLinkResponse> {
+  return httpRequest<ContinuationLinkResponse>(`/tickets/${encodeURIComponent(id)}/continuation`, { method: 'POST' });
+}
+export function revokeContinuation(id: string): Promise<void> {
+  return httpRequest<void>(`/tickets/${encodeURIComponent(id)}/continuation`, { method: 'DELETE' });
 }

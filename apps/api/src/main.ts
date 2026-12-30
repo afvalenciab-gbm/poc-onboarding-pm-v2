@@ -1,8 +1,12 @@
 import express from 'express';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { unlinkSync } from 'node:fs';
+import { isAbsolute, relative, resolve } from 'node:path';
 import { openDatabase, seedAdvisor, verifyPassword } from '@onboarding/database';
 import {
   isLoginInput,
+  isDraftInput,
+  normalizeRfc,
   type Advisor,
   type TicketListResponse,
   type TicketSummary,
@@ -197,6 +201,203 @@ app.get('/api/tickets/:id', requireAdvisor, (request, response) => {
     return;
   }
   response.json(ticketSummary(row));
+});
+
+function findOwnedTicket(id: string, userId: string): TicketRow | undefined {
+  return db.prepare(`${ticketSelect} WHERE r.id = ? AND r.creator_user_id = ?`)
+    .get(id, userId) as TicketRow | undefined;
+}
+app.delete('/api/tickets/:id', requireAdvisor, (request, response) => {
+  const row = findOwnedTicket(request.params.id, sessionUser(request)!.id);
+  if (!row) {
+    response.status(404).json({ error: 'Solicitud no encontrada' });
+    return;
+  }
+  const fileRows = db.prepare('SELECT internal_path FROM documents WHERE request_id = ? AND internal_path IS NOT NULL')
+    .all(row.id) as { internal_path: string }[];
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM continuation_tokens WHERE request_id = ?').run(row.id);
+    db.prepare('DELETE FROM audit_events WHERE request_id = ?').run(row.id);
+    db.prepare('DELETE FROM documents WHERE request_id = ?').run(row.id);
+    db.prepare('DELETE FROM rpc_profiles WHERE request_id = ?').run(row.id);
+    db.prepare('DELETE FROM requests WHERE id = ?').run(row.id);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  const uploadsRoot = resolve(process.env.APP_DATA_DIR || './data', 'uploads');
+  for (const file of fileRows) {
+    const path = resolve(process.env.APP_DATA_DIR || './data', file.internal_path);
+    const withinUploads = relative(uploadsRoot, path);
+    if (withinUploads.startsWith('..') || isAbsolute(withinUploads) || !withinUploads) continue;
+    try {
+      unlinkSync(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.error('No se pudo eliminar un archivo local del ticket:', error);
+      }
+    }
+  }
+  response.status(204).end();
+});
+function saveDraft(id: string, body: unknown, actorId: string | null): TicketRow | undefined {
+  if (!isDraftInput(body)) return undefined;
+  const row = db.prepare('SELECT status, niva_submission_id FROM requests WHERE id = ?')
+    .get(id);
+  if (!row || row.status !== 'en_captura' || row.niva_submission_id) return undefined;
+  const now = new Date().toISOString();
+  db.exec('BEGIN');
+  try {
+    db.prepare(`UPDATE requests SET rfc = ?, customer_email = ?, profiler_json = ?,
+      current_step = ?, updated_at = ? WHERE id = ?`).run(
+      normalizeRfc(body.rfc), body.customerEmail.trim().toLowerCase(),
+      JSON.stringify(body.profiler), body.currentStep ?? 'rpc', now, id,
+    );
+    db.prepare(`INSERT INTO audit_events (id, request_id, actor_user_id, event_type, created_at)
+      VALUES (?, ?, ?, ?, ?)`).run(randomUUID(), id, actorId, 'borrador_actualizado', now);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  return db.prepare(`${ticketSelect} WHERE r.id = ?`).get(id) as TicketRow;
+}
+
+app.post('/api/tickets', requireAdvisor, (request, response) => {
+  if (!isDraftInput(request.body)) {
+    response.status(400).json({ error: 'Revisa el RFC, correo y perfilador' });
+    return;
+  }
+  const key = request.header('Idempotency-Key');
+  if (!key || !/^[0-9a-fA-F-]{36}$/.test(key)) {
+    response.status(400).json({ error: 'Falta la clave de operación' });
+    return;
+  }
+  const user = sessionUser(request)!;
+  const existing = db.prepare(`${ticketSelect} WHERE r.creator_user_id = ? AND r.creation_key = ?`)
+    .get(user.id, key) as TicketRow | undefined;
+  if (existing) {
+    response.json(ticketSummary(existing));
+    return;
+  }
+  const id = randomUUID();
+  const now = new Date().toISOString();
+  db.exec('BEGIN');
+  try {
+    db.prepare(`INSERT INTO requests
+      (id, creator_user_id, rfc, customer_email, profiler_json, status, area,
+       assignee_user_id, current_step, creation_key, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'en_captura', 'asesoria', ?, 'rpc', ?, ?, ?)`).run(
+      id, user.id, normalizeRfc(request.body.rfc), request.body.customerEmail.trim().toLowerCase(),
+      JSON.stringify(request.body.profiler), user.id, key, now, now,
+    );
+    db.prepare(`INSERT INTO audit_events (id, request_id, actor_user_id, event_type, created_at)
+      VALUES (?, ?, ?, 'ticket_creado', ?)`).run(randomUUID(), id, user.id, now);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  response.status(201).json(ticketSummary(findOwnedTicket(id, user.id)!));
+});
+
+app.patch('/api/tickets/:id/draft', requireAdvisor, (request, response) => {
+  const user = sessionUser(request)!;
+  if (!findOwnedTicket(request.params.id, user.id)) {
+    response.status(404).json({ error: 'Solicitud no encontrada' });
+    return;
+  }
+  if (!isDraftInput(request.body)) {
+    response.status(400).json({ error: 'Revisa el RFC, correo y perfilador' });
+    return;
+  }
+  const updated = saveDraft(request.params.id, request.body, user.id);
+  if (!updated) {
+    response.status(409).json({ error: 'Este ticket ya no admite cambios en el perfilador' });
+    return;
+  }
+  response.json(ticketSummary(updated));
+});
+
+function continuationTicket(token: string): TicketRow | undefined {
+  if (!/^[a-f0-9]{64}$/.test(token)) return undefined;
+  return db.prepare(`${ticketSelect}
+    JOIN continuation_tokens ct ON ct.request_id = r.id
+    WHERE ct.token_hash = ? AND ct.revoked_at IS NULL AND ct.expires_at > ?
+      AND r.status = 'en_captura'`).get(tokenHash(token), new Date().toISOString()) as TicketRow | undefined;
+}
+app.post('/api/tickets/:id/continuation', requireAdvisor, (request, response) => {
+  const row = findOwnedTicket(request.params.id, sessionUser(request)!.id);
+  if (!row) {
+    response.status(404).json({ error: 'Solicitud no encontrada' });
+    return;
+  }
+  if (row.status !== 'en_captura') {
+    response.status(409).json({ error: 'Solo se puede compartir una solicitud en captura' });
+    return;
+  }
+  const token = randomBytes(32).toString('hex');
+  const now = new Date().toISOString();
+  const expiresAt = new Date(Date.now() + 7 * 86400_000).toISOString();
+  db.exec('BEGIN');
+  try {
+    db.prepare(`UPDATE continuation_tokens SET revoked_at = ?
+      WHERE request_id = ? AND revoked_at IS NULL`).run(now, row.id);
+    db.prepare(`INSERT INTO continuation_tokens (token_hash, request_id, expires_at)
+      VALUES (?, ?, ?)`).run(tokenHash(token), row.id, expiresAt);
+    db.prepare(`INSERT INTO audit_events (id, request_id, actor_user_id, event_type, created_at)
+      VALUES (?, ?, ?, 'enlace_generado', ?)`).run(randomUUID(), row.id, sessionUser(request)!.id, now);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  const sphereOrigin = process.env.SPHERE_ORIGIN || 'http://127.0.0.1:5175';
+  response.setHeader('Cache-Control', 'no-store');
+  response.json({ url: `${sphereOrigin}/continuar#token=${token}`, expiresAt });
+});
+app.delete('/api/tickets/:id/continuation', requireAdvisor, (request, response) => {
+  const row = findOwnedTicket(request.params.id, sessionUser(request)!.id);
+  if (!row) {
+    response.status(404).json({ error: 'Solicitud no encontrada' });
+    return;
+  }
+  db.prepare(`UPDATE continuation_tokens SET revoked_at = ?
+    WHERE request_id = ? AND revoked_at IS NULL`).run(new Date().toISOString(), row.id);
+  response.status(204).end();
+});
+app.get('/api/continuations/:token', (request, response) => {
+  const row = continuationTicket(request.params.token);
+  if (!row) {
+    response.status(404).json({ error: 'Enlace inválido o vencido' });
+    return;
+  }
+  response.setHeader('Cache-Control', 'no-store');
+  response.json({ ticket: ticketSummary(row), allowedSteps: ['rpc', 'documentos'] });
+});
+app.patch('/api/continuations/:token/draft', (request, response) => {
+  const row = continuationTicket(request.params.token);
+  if (!row) {
+    response.status(404).json({ error: 'Enlace inválido o vencido' });
+    return;
+  }
+  if (!isDraftInput(request.body)) {
+    response.status(400).json({ error: 'Revisa el RFC, correo y perfilador' });
+    return;
+  }
+  if (request.body.currentStep === 'rfc') {
+    response.status(400).json({ error: 'El enlace comienza en RFC/RPC o documentos' });
+    return;
+  }
+  const updated = saveDraft(row.id, request.body, null);
+  if (!updated) {
+    response.status(409).json({ error: 'Este ticket ya no admite cambios' });
+    return;
+  }
+  response.setHeader('Cache-Control', 'no-store');
+  response.json({ ticket: ticketSummary(updated), allowedSteps: ['rpc', 'documentos'] });
 });
 
 app.get('/api/hello', (_request, response) => {
