@@ -6,6 +6,8 @@ import { isMoralRfc, profilerOptions, supportedProfiler, type DraftInput, type T
 import { useCreateContinuation, useCreateTicket, useLookupRpc, useRevokeContinuation, useUpdateTicket } from '../hooks/useTickets';
 import { CompanyStep } from './CompanyStep';
 import { DocumentsStep } from './DocumentsStep';
+import { ContractStep } from './ContractStep';
+import { useRunVerification } from '../hooks/useTickets';
 
 const draftKeyName = 'gbm4a_draft_creation_key';
 function creationKey(): string {
@@ -17,18 +19,20 @@ function creationKey(): string {
   return key;
 }
 
-export function DraftForm({ ticket, onSaved, onBack }: {
+export function DraftForm({ ticket, onSaved, onSubmitted, onBack }: {
   ticket?: TicketSummary;
   onSaved: (id: string) => void;
+  onSubmitted: (id: string) => void;
   onBack: () => void;
 }) {
   const [rfc, setRfc] = useState(ticket?.rfc ?? '');
   const [customerEmail, setCustomerEmail] = useState(ticket?.customerEmail ?? '');
   const [activeStep, setActiveStep] = useState(ticket?.currentStep === 'documentos' ? 2 : ticket ? 1 : 0);
   const [submissionId, setSubmissionId] = useState(ticket?.nivaSubmissionId ?? null);
+  const run = useRunVerification();
   const canContinue = isMoralRfc(rfc) && customerEmail.trim().length <= 254 &&
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail.trim());
-  const steps = ['Perfilamiento', 'Entidad', 'Documentos', 'Resumen'];
+  const steps = ['Perfilamiento', 'Entidad', 'Documentos', 'Contrato'];
   const visibleStep = ticket ? activeStep : 0;
   const stepTitle = steps[visibleStep];
   const currentStep = ticket?.currentStep === 'documentos' ? 'documentos' : 'rpc';
@@ -112,7 +116,9 @@ export function DraftForm({ ticket, onSaved, onBack }: {
       {visibleStep === 1 && ticket && <CompanyStep ticket={ticket} lookup={lookup} onBack={() => setActiveStep(0)} onContinue={(saved) => { setSubmissionId(saved.nivaSubmissionId); setActiveStep(2); }} />}
       {visibleStep === 2 && ticket && <DocumentsStep ticket={ticket} submissionId={submissionId ?? ticket.nivaSubmissionId}
         onBack={() => setActiveStep(1)} onContinue={() => setActiveStep(3)} />}
-      {visibleStep === 3 && <div className="company-actions"><Button type="button" variant="secondary" onClick={() => setActiveStep(2)}>← Atrás</Button><Button type="button" variant="primary" onClick={onBack}>Continuar →</Button></div>}
+      {visibleStep === 3 && ticket && <ContractStep onBack={() => setActiveStep(2)} isPending={run.isPending}
+        error={run.error instanceof Error ? run.error.message : ''}
+        onFinish={() => run.mutate(ticket.id, { onSuccess: (sent) => onSubmitted(sent.id) })} />}
     </Card>
     {ticket && <div hidden={visibleStep === 0}><ContinuationCard ticketId={ticket.id} /></div>}
   </>;

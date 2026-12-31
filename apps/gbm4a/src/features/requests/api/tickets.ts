@@ -39,6 +39,11 @@ export function createSubmission(id: string, legalName: string): Promise<TicketS
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ legalName }),
   });
 }
+export function runVerification(id: string): Promise<TicketSummary> {
+  return httpRequest<TicketSummary>(`/tickets/${encodeURIComponent(id)}/run`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirmed: true }),
+  });
+}
 export interface LocalDocument {
   id: string; class: string; source: 'rpc' | 'upload'; rpcDocumentId: string | null; nivaDocumentId: string | null;
   fileName: string | null; status: string; validationStatus: string | null; extractedData: unknown; validationErrors: unknown[];
@@ -52,6 +57,7 @@ export function importRpcDocument(id: string, documentId: string): Promise<{ niv
 export interface ManualUploadInput {
   documentClass: string;
   ineMode?: 'single' | 'separate';
+  validationName?: string;
   files: Array<{ name: string; type: string; contents: string }>;
 }
 export function uploadManualDocument(id: string, input: ManualUploadInput) {

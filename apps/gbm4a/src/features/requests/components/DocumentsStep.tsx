@@ -17,6 +17,12 @@ function rpcDocuments(profile: RpcProfile | null | undefined, kind: RequirementC
       deed: typeof document.deed_number === 'string' ? document.deed_number : null }];
   });
 }
+function personName(person: Record<string, unknown>): string | null {
+  const direct = typeof person.name === 'string' ? person.name.trim() : '';
+  if (direct) return direct;
+  const parts = [person.first_name, person.last_name].filter((part): part is string => typeof part === 'string' && Boolean(part.trim()));
+  return parts.length ? parts.join(' ') : null;
+}
 async function encode(file: File) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   let binary = '';
@@ -55,12 +61,16 @@ export function DocumentsStep({ ticket, submissionId, onBack, onContinue }: {
   const uploadInputs = useRef<Partial<Record<RequirementClass, HTMLInputElement | null>>>({});
   const attemptedImports = useRef(new Set<string>());
   const [importStates, setImportStates] = useState<Record<string, 'loading' | 'error'>>({});
-  const [ineCards, setIneCards] = useState<Array<{ id: number; mode: 'single' | 'separate'; both: SelectedFile; front: SelectedFile; back: SelectedFile }>>([{ id: 1, mode: 'single', both: null, front: null, back: null }]);
+  const [ineCards, setIneCards] = useState<Array<{ id: number; mode: 'single' | 'separate'; personName: string; otherName: string; both: SelectedFile; front: SelectedFile; back: SelectedFile }>>([{ id: 1, mode: 'single', personName: '', otherName: '', both: null, front: null, back: null }]);
   const [nextIneId, setNextIneId] = useState(2);
   const [uploading, setUploading] = useState<Record<string, boolean>>({});
   const [uploadErrors, setUploadErrors] = useState<Record<string, string>>({});
   const [removeErrors, setRemoveErrors] = useState<Record<string, string>>({});
   const profile = rpc.data?.profile;
+  const inePeople = [...new Set([
+    ...(profile?.owners ?? []).map(personName),
+    ...(profile?.legal_representatives ?? []).map(personName),
+  ].filter((name): name is string => Boolean(name?.trim())).map((name) => name.trim()))];
 
   useEffect(() => {
     if (!submissionId || !profile?.documents || !documents.data) return;
@@ -77,10 +87,10 @@ export function DocumentsStep({ ticket, submissionId, onBack, onContinue }: {
     } })();
   }, [documents.data, importDocument, profile, submissionId]);
 
-  async function upload(key: string, documentClass: string, files: File[], ineMode?: 'single' | 'separate') {
+  async function upload(key: string, documentClass: string, files: File[], ineMode?: 'single' | 'separate', validationName?: string) {
     if (!submissionId || uploading[key]) return;
     setUploading((state) => ({ ...state, [key]: true })); setUploadErrors((state) => ({ ...state, [key]: '' }));
-    try { await uploadDocument.mutateAsync({ documentClass, ineMode, files: await Promise.all(files.map(encode)) }); }
+    try { await uploadDocument.mutateAsync({ documentClass, ineMode, validationName, files: await Promise.all(files.map(encode)) }); }
     catch (error) { setUploadErrors((state) => ({ ...state, [key]: error instanceof Error ? error.message : 'No se pudo cargar el documento.' })); }
     finally { setUploading((state) => ({ ...state, [key]: false })); }
   }
@@ -113,10 +123,10 @@ export function DocumentsStep({ ticket, submissionId, onBack, onContinue }: {
             </div>}
           </div>
           {found.map((item, index) => { const loaded = saved.find((document) => document.rpcDocumentId === item.id); return <div className="rpc-document-list" key={`${item.id ?? item.name}-${index}`}>
-            <div className="rpc-document-entry"><span>{item.name}{item.deed ? ` · Escritura ${item.deed}` : ''}</span><small>{item.id ? `ID RPC ${item.id}` : 'Archivo aún no disponible en RPC'}</small>
-              {loaded?.id && <a href={documentFileUrl(ticket.id, loaded.id)}>Descargar</a>}
-              {item.id && !loaded && importStates[item.id] === 'loading' && <span role="status">Descargando y cargando…</span>}
-              {item.id && importStates[item.id] === 'error' && <button type="button" className="text-action" onClick={() => { setImportStates((s) => ({ ...s, [item.id!]: 'loading' })); void importDocument.mutateAsync({ documentId: item.id! }).then(() => setImportStates((s) => { const next = { ...s }; delete next[item.id!]; return next; })).catch(() => setImportStates((s) => ({ ...s, [item.id!]: 'error' }))); }}>Reintentar RPC</button>}
+            <div className="rpc-document-entry"><div className="rpc-document-info"><span>{item.name}{item.deed ? ` · Escritura ${item.deed}` : ''}</span><small>{item.id ? `ID RPC ${item.id}` : 'Archivo aún no disponible en RPC'}</small></div>
+              {item.id && !loaded && importStates[item.id] === 'loading' && <span className="rpc-document-loading" role="status"><span className="rpc-document-spinner" aria-hidden="true" />Descargando y cargando…</span>}
+              {loaded?.id && <a className="rpc-document-action" href={documentFileUrl(ticket.id, loaded.id)}>Descargar</a>}
+              {item.id && importStates[item.id] === 'error' && <button type="button" className="text-action rpc-document-action" onClick={() => { setImportStates((s) => ({ ...s, [item.id!]: 'loading' })); void importDocument.mutateAsync({ documentId: item.id! }).then(() => setImportStates((s) => { const next = { ...s }; delete next[item.id!]; return next; })).catch(() => setImportStates((s) => ({ ...s, [item.id!]: 'error' }))); }}>Reintentar RPC</button>}
             </div></div>; })}
           {uploadErrors[uploadKey] && <p className="error document-upload-error" role="alert">{uploadErrors[uploadKey]}</p>}
           {saved.filter((document) => document.source === 'upload').map((document) => <div className="document-upload-result" key={document.id}>
@@ -132,13 +142,15 @@ export function DocumentsStep({ ticket, submissionId, onBack, onContinue }: {
       <section className="document-requirement ine-requirement"><div className="document-requirement-heading"><div><h4>INE de propietarios reales o apoderados</h4><p>photo_identification / ine</p></div></div>
         <p className="document-requirement-note">Agrega un bloque por cada propietario real, apoderado o representante. Puedes subir un archivo que incluya ambos lados o elegir el frente y el reverso por separado.</p>
         <div className="ine-card-list">{ineCards.map((card, index) => <div className="ine-card" key={card.id}><div className="ine-card-heading"><strong>INE {index + 1}</strong>{ineCards.length > 1 && <button type="button" className="ine-remove" aria-label={`Eliminar INE ${index + 1}`} onClick={() => setIneCards((cards) => cards.filter((item) => item.id !== card.id))}>×</button>}</div>
+          <label className="ine-person-field"><span>Titular de esta INE</span><select value={card.personName} onChange={(event) => setIneCards((cards) => cards.map((item) => item.id === card.id ? { ...item, personName: event.target.value, otherName: '' } : item))}><option value="">Seleccionar persona…</option>{inePeople.map((name) => <option key={name} value={name}>{name}</option>)}<option value="__other__">Otro</option></select></label>
+          {card.personName === '__other__' && <label className="ine-person-field"><span>Nombre completo</span><input type="text" maxLength={200} value={card.otherName} onChange={(event) => setIneCards((cards) => cards.map((item) => item.id === card.id ? { ...item, otherName: event.target.value } : item))} placeholder="Escribe el nombre del titular" /></label>}
           <fieldset className="ine-upload-mode"><legend>¿Cómo están los lados de la INE?</legend><label><input type="radio" name={`ine-mode-${card.id}`} checked={card.mode === 'single'} onChange={() => setIneCards((cards) => cards.map((item) => item.id === card.id ? { ...item, mode: 'single' } : item))} /> Un archivo con ambos lados</label><label><input type="radio" name={`ine-mode-${card.id}`} checked={card.mode === 'separate'} onChange={() => setIneCards((cards) => cards.map((item) => item.id === card.id ? { ...item, mode: 'separate' } : item))} /> Frente y reverso por separado</label></fieldset>
           <div className="ine-file-grid">{card.mode === 'single' ? <label className="ine-file-picker"><span>INE completa</span><span className="ine-picker-button">{card.both?.name ?? 'Elegir archivo con ambos lados'}</span><input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" onChange={(event) => setIneCards((cards) => cards.map((item) => item.id === card.id ? { ...item, both: event.target.files?.[0] ?? null } : item))} /></label> : (['front', 'back'] as const).map((side) => <label className="ine-file-picker" key={side}><span>{side === 'front' ? 'Frente' : 'Reverso'}</span><span className="ine-picker-button">{card[side]?.name ?? `Elegir ${side === 'front' ? 'frente' : 'reverso'}`}</span><input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" onChange={(event) => setIneCards((cards) => cards.map((item) => item.id === card.id ? { ...item, [side]: event.target.files?.[0] ?? null } : item))} /></label>)}
-            <Button className="ine-upload-button" type="button" variant="secondary" disabled={!(card.mode === 'single' ? card.both : card.front && card.back) || !submissionId || uploading[`ine-${card.id}`]} onClick={() => { const files = card.mode === 'single' ? (card.both ? [card.both] : []) : (card.front && card.back ? [card.front, card.back] : []); if (files.length) void upload(`ine-${card.id}`, 'ine', files, card.mode); }}>{uploading[`ine-${card.id}`] ? 'Cargando…' : 'Cargar INE'}</Button>
+            <Button className="ine-upload-button" type="button" variant="secondary" disabled={!(card.mode === 'single' ? card.both : card.front && card.back) || !submissionId || !card.personName || (card.personName === '__other__' && !card.otherName.trim()) || uploading[`ine-${card.id}`]} onClick={() => { const files = card.mode === 'single' ? (card.both ? [card.both] : []) : (card.front && card.back ? [card.front, card.back] : []); const validationName = card.personName === '__other__' ? card.otherName.trim() : card.personName; if (files.length && validationName) void upload(`ine-${card.id}`, 'ine', files, card.mode, validationName); }}>{uploading[`ine-${card.id}`] ? 'Cargando…' : 'Cargar INE'}</Button>
           </div>
           {uploadErrors[`ine-${card.id}`] && <p className="error" role="alert">{uploadErrors[`ine-${card.id}`]}</p>}
         </div>)}</div>
-        <div className="ine-add-row"><Button type="button" variant="secondary" onClick={() => { setIneCards((cards) => [...cards, { id: nextIneId, mode: 'single', both: null, front: null, back: null }]); setNextIneId((id) => id + 1); }}>Agregar INE</Button></div>
+        <div className="ine-add-row"><Button type="button" variant="secondary" onClick={() => { setIneCards((cards) => [...cards, { id: nextIneId, mode: 'single', personName: '', otherName: '', both: null, front: null, back: null }]); setNextIneId((id) => id + 1); }}>Agregar INE</Button></div>
         {documents.data?.filter((document) => document.class === 'ine' && document.source === 'upload').map((document) => <div className="document-upload-result" key={document.id}>
           <div className="uploaded-file-row"><p><strong>{document.fileName ?? 'INE'}</strong>: {document.status}{document.id && <> · <a href={documentFileUrl(ticket.id, document.id)}>Descargar</a></>}</p>
             <button type="button" className="document-remove-button" aria-label={`Quitar ${document.fileName ?? 'INE'}`} title="Quitar archivo" disabled={removeDocument.isPending} onClick={() => void remove(document.id, document.id)}>

@@ -255,7 +255,7 @@ body {
 .document-status-invalid { background: #fff0ed; color: #9a3f2d; }
 .document-heading-upload { display: flex; flex: none; align-items: center; }
 .document-upload-error { margin: 12px 0 0; }
-.rpc-document-list { display: grid; gap: 8px; margin: 13px 0 0; padding: 0; list-style: none; }
+.rpc-document-list { margin: 13px 0 0; }
 .rpc-document-list li { display: grid; gap: 3px; padding: 10px 12px; border-radius: 7px; background: #f7f8fa; color: #25252c; font-size: 13px; }
 .rpc-document-list small { color: #777985; font-size: 12px; }
 .document-row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-top: 4px; font-size: 12px; }
@@ -265,9 +265,14 @@ body {
 .document-loaded-invalid { color: #9a3f2d; }
 .document-import-button { justify-self: start; margin-top: 5px; font-size: 13px; }
 .document-requirement-note { margin: 12px 0 0; color: #656873; font-size: 13px; line-height: 1.5; }
-.rpc-document-entry { display: grid; gap: 4px; padding: 10px 12px; border-radius: 7px; background: #f7f8fa; color: #25252c; font-size: 13px; }
+.rpc-document-entry { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 12px; border-radius: 7px; background: #f7f8fa; color: #25252c; font-size: 13px; }
+.rpc-document-info { display: grid; gap: 4px; min-width: 0; }
 .rpc-document-entry small { color: #777985; font-size: 12px; }
 .rpc-document-entry a, .document-upload-result a { color: #514af0; font-weight: 600; text-decoration: none; width: fit-content; }
+.rpc-document-action { flex: none; margin-left: auto; }
+.rpc-document-loading { display: inline-flex; flex: none; align-items: center; gap: 7px; color: #245b9e; font-size: 12px; font-weight: 600; }
+.rpc-document-spinner { width: 14px; height: 14px; border: 2px solid #c8d9f0; border-top-color: #245b9e; border-radius: 50%; animation: rpc-document-spin 0.8s linear infinite; }
+@keyframes rpc-document-spin { to { transform: rotate(360deg); } }
 .manual-upload { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
 .document-file-input { display: none; }
 .manual-upload label, .ine-file-grid label { display: grid; gap: 7px; color: #555965; font-size: 13px; font-weight: 600; }
@@ -287,6 +292,10 @@ body {
 .ine-upload-mode legend { margin-bottom: 8px; color: #25252c; font-weight: 600; }
 .ine-upload-mode label { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
 .ine-upload-mode input { accent-color: #514af0; }
+.ine-person-field { display: grid; max-width: 520px; gap: 7px; color: #555965; font-size: 13px; font-weight: 600; }
+.ine-person-field input, .ine-person-field select { box-sizing: border-box; width: 100%; min-height: 42px; padding: 9px 12px; border: 1px solid #cfd2dc; border-radius: 7px; background-color: #fff; color: #25252c; font: inherit; }
+.ine-person-field select { appearance: none; padding-right: 42px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='m3 6 5 5 5-5' stroke='%23182535' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; background-size: 16px 16px; }
+.ine-person-field input:focus-visible, .ine-person-field select:focus-visible { outline: 2px solid #5950e8; outline-offset: 1px; }
 .ine-file-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end; gap: 16px; }
 .ine-file-picker { min-width: 0; }
 .ine-file-picker input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -300,6 +309,43 @@ body {
 .document-remove-button:disabled { opacity: .5; cursor: wait; }
 .document-remove-button svg { width: 18px; height: 18px; }
 .ine-add-row { display: flex; justify-content: flex-end; margin-top: 14px; }
+.contract-step { width: min(100%, 980px); margin: 0 auto; }
+.contract-intro { margin-bottom: 24px; }
+.contract-intro h3 { margin: 0 0 10px; color: #202027; font-size: 26px; line-height: 1.25; }
+.contract-intro p { max-width: 780px; margin: 0; color: #727782; font-size: 16px; line-height: 1.5; }
+.contract-clauses { padding: 28px; border: 1px solid #ececf0; border-radius: 18px; background: #fff; }
+.contract-label { display: block; margin-bottom: 14px; color: #898994; font-size: 12px; font-weight: 700; letter-spacing: 1.2px; }
+.contract-clause { padding: 15px 0; border-bottom: 1px solid #e4e4e8; }
+.contract-clause strong { color: #202027; font-size: 16px; }
+.contract-clause p { margin: 5px 0 0; color: #858591; font-size: 14px; line-height: 1.5; }
+.contract-download { margin-top: 20px; padding: 0; border: 0; background: transparent; color: #202027; font: inherit; font-size: 14px; font-weight: 700; text-decoration: underline; cursor: pointer; }
+.contract-download:focus-visible { outline: 2px solid #007d88; outline-offset: 4px; }
+.contract-download-message { margin: 9px 0 0; color: #727782; font-size: 13px; }
+.contract-confirmation { display: flex; align-items: flex-start; gap: 12px; margin: 22px 2px; color: #46464e; font-size: 15px; line-height: 1.5; cursor: pointer; }
+.contract-confirmation input { flex: 0 0 20px; width: 20px; height: 20px; margin: 0; accent-color: #198754; }
+.contract-confirmation input:focus-visible { outline: 2px solid #007d88; outline-offset: 3px; }
+.contract-error { margin: 0 0 16px; }
+.contract-actions { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding-top: 18px; border-top: 1px solid #e7edf2; }
+.submission-sent { max-width: 1180px; margin: 0 auto; color: #202027; }
+.submission-sent > .breadcrumb { margin-bottom: 36px; }
+.submission-sent h1 { margin: 8px 0 18px; font-size: 42px; }
+.submission-sent-lead { margin: 0 0 42px; color: #858591; font-size: 24px; line-height: 1.45; }
+.submission-status-card { display: flex; align-items: center; gap: 20px; padding: 27px 30px; border-radius: 16px; background: #eef9f3; color: #31976a; }
+.submission-status-check { display: grid; flex: 0 0 28px; height: 28px; place-items: center; font-size: 26px; font-weight: 700; }
+.submission-status-card strong, .submission-status-card span:not(.submission-status-check) { display: block; }
+.submission-status-card strong { margin-bottom: 6px; font-size: 24px; }
+.submission-status-card div > span { color: #727782; font-size: 18px; }
+.submission-timeline { position: relative; display: grid; gap: 30px; margin: 36px 0 46px 14px; padding: 0; list-style: none; }
+.submission-timeline::before { position: absolute; top: 12px; bottom: 12px; left: 2px; width: 2px; background: #e2e4e9; content: ''; }
+.submission-stage { position: relative; display: flex; align-items: flex-start; gap: 28px; min-height: 54px; }
+.submission-stage-marker { z-index: 1; flex: 0 0 18px; height: 18px; margin-left: -5px; border-radius: 50%; background: #dedee1; }
+.submission-stage-complete .submission-stage-marker { background: #3bb77e; }
+.submission-stage-active .submission-stage-marker { background: #38ae78; box-shadow: 0 0 0 5px #e8f7ef; }
+.submission-stage strong, .submission-stage span:not(.submission-stage-marker) { display: block; }
+.submission-stage strong { color: #92939d; font-size: 20px; font-weight: 500; }
+.submission-stage-complete strong, .submission-stage-active strong { color: #31976a; }
+.submission-stage div > span { margin-top: 6px; color: #9697a1; font-size: 16px; }
+.submission-sent-actions { display: flex; justify-content: flex-end; padding-top: 24px; border-top: 1px solid #e7edf2; }
 @media (max-width: 1100px) {
   .detail-summary-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
@@ -328,9 +374,18 @@ body {
   .search-field { width: 100%; }
   .company-section { padding: 18px 16px; }
   .company-section dl { grid-template-columns: 1fr; gap: 17px; }
+  .contract-clauses { padding: 22px 18px; }
+  .submission-sent h1 { font-size: 34px; }
+  .submission-sent-lead { font-size: 19px; }
+  .submission-status-card { padding: 22px 18px; }
+  .submission-status-card strong { font-size: 20px; }
+  .submission-status-card div > span { font-size: 15px; }
+  .submission-stage { gap: 20px; }
 }
 @media (max-width: 520px) {
   .detail-toolbar { align-items: flex-start; flex-wrap: wrap; }
   .detail-summary-fields { grid-template-columns: 1fr; }
+  .contract-actions { align-items: stretch; flex-direction: column-reverse; }
+  .contract-actions > button { width: 100%; }
 }
 

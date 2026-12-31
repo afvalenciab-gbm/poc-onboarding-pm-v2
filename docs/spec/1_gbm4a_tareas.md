@@ -76,12 +76,12 @@ Usar contratos compartidos en `packages/contracts` para DTO, validaciones y cat�
 
 **Cierre:** cada requisito se muestra cubierto solo con archivo utilizable o carga válida; INE múltiples conservan dueño y ambas caras; la extracción sobrevive recarga; se puede descargar desde la API un archivo RPC o cargado; no se filtra la URL temporal de RPC como almacenamiento permanente.
 
-### 6. Resumen, confirmación y ejecución de verificación
+### 6. Contrato, confirmación y ejecución de verificación
 
-- [ ] **6.1** Construir resumen sin repetir campos: datos generales priorizados desde perfil RPC guardado, datos manuales con su origen cuando faltó perfil y, si no hubo perfil, datos de `GET /v1/submissions/{id}`. Mostrar documentos en acordeones con nombre, origen, extracción persistida y descarga. Indicar discrepancias de fuentes sin decidir automáticamente cuál es verdadera. Permitir volver al flujo de edición antes de confirmar.
-- [ ] **6.2** Añadir check obligatorio de veracidad/actualidad, guardar actor y fecha y ejecutar `POST /v1/submissions/{sub_id}/run` una sola vez. Verificar precondiciones: submission en `pending`/`pending_rfi`, al menos un documento y acta constitutiva **utilizable** cargada a la submission, incluso si se obtuvo del RPC. Manejar 201 como inicio de `processing`, 422 como corrección requerida, y regresar al listado sin esperar resultado final.
+- [x] **6.1** Omitir el resumen de la solicitud para evitar repetir la información mostrada en Entidad. Construir en su lugar la pantalla final **Contrato de intermediación bursátil**, con cláusulas principales, control visual de descarga del contrato (la descarga queda simulada en esta PoC), check obligatorio que confirma que la información es válida y está actualizada, y opción para volver a Documentos antes de enviar.
+- [x] **6.2** Al seleccionar **Finalizar y enviar**, guardar actor y fecha de confirmación y ejecutar `POST /v1/submissions/{sub_id}/run` de forma idempotente. Verificar precondiciones: submission en `pending`/`pending_rfi`, al menos un documento y acta constitutiva **utilizable** cargada a la submission, incluso si se obtuvo del RPC. Manejar 201 como inicio de `processing` y 422 como corrección requerida. Tras 201 mostrar **Solicitud enviada** con los pasos **Solicitud iniciada**, **Extracción de datos RPC o captura básica de información**, **Captura de documentos**, **Revisión de solicitud**, **Firma de contrato** y **Activación**; los tres primeros completados, revisión en curso, firma y activación pendientes. **Ir a la solicitud** abre el detalle del ticket local.
 
-**Cierre:** sin check no hay `run`; con documentos faltantes/no utilizables se informa qué corregir; doble clic no dispara dos runs; tras 201 se ve `procesando` y el ticket permanece abierto.
+**Cierre:** sin check no hay `run`; con documentos faltantes/no utilizables se informa qué corregir; doble clic o reintento no dispara otro `run` si NIVA ya está procesando; tras 201 el ticket queda `procesando` y se puede abrir su detalle.
 
 ### 7. Resultado NIVA, checks y detalle de lectura
 

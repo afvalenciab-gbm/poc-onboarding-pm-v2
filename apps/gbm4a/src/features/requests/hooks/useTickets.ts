@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { createContinuation, createSubmission, createTicket, deleteTicket, getRpc, getTicket, listTickets, lookupRpc, revokeContinuation, updateTicket, listDocuments, importRpcDocument, uploadManualDocument, deleteDocument } from '../api/tickets';
+import { createContinuation, createSubmission, createTicket, deleteTicket, getRpc, getTicket, listTickets, lookupRpc, revokeContinuation, updateTicket, listDocuments, importRpcDocument, uploadManualDocument, deleteDocument, runVerification } from '../api/tickets';
 
 export const ticketKeys = {
   all: ['tickets'] as const,
@@ -91,6 +91,13 @@ export function useCreateSubmission() {
       void client.invalidateQueries({ queryKey: ticketKeys.all });
     },
   });
+}
+export function useRunVerification() {
+  const client = useQueryClient();
+  return useMutation({ mutationFn: runVerification, onSuccess: async (ticket) => {
+    client.setQueryData(ticketKeys.detail(ticket.id), ticket);
+    await client.invalidateQueries({ queryKey: ticketKeys.all });
+  } });
 }
 export function useCreateContinuation() {
   return useMutation({ mutationFn: createContinuation });

@@ -10,6 +10,7 @@ import { QueryProvider } from './app/query-provider';
 import { useLogin, useLogout, useSession } from './features/session/hooks/useSession';
 import { useDeleteTicket, useTicket, useTickets } from './features/requests/hooks/useTickets';
 import { DraftForm } from './features/requests/components/DraftForm';
+import { SubmissionSent } from './features/requests/components/SubmissionSent';
 import { HttpError } from './shared/api/http';
 import gbmForAdvisorsLogo from './assets/gbm-for-advisors.png';
 import './style.css';
@@ -53,8 +54,9 @@ function App() {
   const advisor = session.data ?? null;
   const tickets = useTickets(rfcSearch, Boolean(advisor) && path === '/');
   const isContinuing = path.endsWith('/continuar');
+  const isSent = path.endsWith('/enviada');
   const ticketId = path.startsWith('/solicitudes/')
-    ? path.slice('/solicitudes/'.length).replace(/\/continuar$/, '') : null;
+    ? path.slice('/solicitudes/'.length).replace(/\/(continuar|enviada)$/, '') : null;
   const ticket = useTicket(ticketId, Boolean(advisor) && Boolean(ticketId));
   const list = tickets.data;
   const detail = ticket.data;
@@ -161,13 +163,19 @@ function App() {
               <strong>{rfcSearch ? 'No hay solicitudes con ese RFC' : 'Aún no hay solicitudes'}</strong>
               <p>{rfcSearch ? 'Prueba con otro RFC.' : 'Las solicitudes que crees aparecerán aquí.'}</p>
             </div>}
-          </> : path === '/nueva-solicitud' ? <DraftForm onBack={() => navigate('/')} onSaved={(id) => navigate(`/solicitudes/${id}/continuar`, { draftBackPath: '/' })} />
+          </> : path === '/nueva-solicitud' ? <DraftForm onBack={() => navigate('/')} onSaved={(id) => navigate(`/solicitudes/${id}/continuar`, { draftBackPath: '/' })} onSubmitted={(id) => navigate(`/solicitudes/${id}/enviada`)} />
           : isContinuing && ticketId ? (
             ticket.isPending ? <p role="status">Cargando borrador…</p> : ticket.isError || !detail ?
-              <p className="error" role="alert">No se pudo abrir el borrador.</p> : detail.status !== 'en_captura' ?
+              <p className="error" role="alert">No se pudo abrir el borrador.</p> : detail.status === 'procesando' || detail.status === 'en_revision' ?
+              <SubmissionSent ticket={detail} onOpenRequest={() => navigate(`/solicitudes/${detail.id}`)} /> : detail.status !== 'en_captura' ?
               <p className="error" role="alert">Esta solicitud ya no está en captura.</p> :
               <DraftForm key={detail.id} ticket={detail} onBack={() => navigate(window.history.state?.draftBackPath ?? '/')}
-                onSaved={(id) => navigate(`/solicitudes/${id}/continuar`)} />
+                onSaved={(id) => navigate(`/solicitudes/${id}/continuar`)} onSubmitted={(id) => navigate(`/solicitudes/${id}/enviada`)} />
+          ) : isSent && ticketId ? (
+            ticket.isPending ? <p role="status">Cargando solicitud enviada…</p> : ticket.isError || !detail ?
+              <p className="error" role="alert">No se pudo cargar la solicitud enviada.</p> : detail.status !== 'procesando' && detail.status !== 'en_revision' ?
+              <p className="error" role="alert">La solicitud todavía no aparece como enviada.</p> :
+              <SubmissionSent ticket={detail} onOpenRequest={() => navigate(`/solicitudes/${detail.id}`)} />
           ) : path.startsWith('/solicitudes/') ? <>
             <nav className="breadcrumb" aria-label="Ruta de navegación">
               <button type="button" onClick={() => navigate('/')}>Mis solicitudes</button>

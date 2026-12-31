@@ -582,6 +582,78 @@ app.post('/api/tickets/:id/submission', requireAdvisor, async (request, response
     .json({ error: e instanceof Error ? e.message : 'No se pudo crear la submission' }); }
 });
 
+const verificationFlights = new Map<string, Promise<TicketSummary>>();
+async function runVerification(row: TicketRow, user: UserRow): Promise<TicketSummary> {
+  const active = verificationFlights.get(row.id);
+  if (active) return active;
+  const operation = (async () => {
+    const latest = findOwnedTicket(row.id, user.id)!;
+    if (latest.status === 'procesando' || latest.status === 'en_revision') return ticketSummary(latest);
+    if (latest.status !== 'en_captura') throw new NivaError(409, 'La solicitud ya no está en captura');
+    if (!latest.niva_submission_id) throw new NivaError(409, 'La solicitud no tiene una submission de NIVA');
+    if (requestConfirmation(latest.id) !== true) throw new NivaError(400, 'Confirma que la información es válida y está actualizada');
+    if (!['pending', 'pending_rfi'].includes(latest.niva_status ?? ''))
+      throw new NivaError(409, 'La submission debe estar pendiente para iniciar la verificación');
+    const usableDocuments = db.prepare(`SELECT class FROM documents WHERE request_id = ? AND status = 'valido'
+      AND validation_status = 'valid'`).all(latest.id) as Array<{ class: string }>;
+    if (!usableDocuments.length) throw new NivaError(422, 'Carga al menos un documento válido antes de enviar');
+    if (!usableDocuments.some((document) => document.class === 'acta_constitutiva'))
+      throw new NivaError(422, 'Carga un acta constitutiva utilizable antes de enviar');
+
+    let submission: SubmissionReply | null = null;
+    try {
+      const current = await nivaRequest(`/submissions/${encodeURIComponent(latest.niva_submission_id)}`, { timeoutMs: 20_000 });
+      if (isRecord(current.payload)) submission = current.payload as SubmissionReply;
+    } catch { /* The run endpoint remains the source of the actionable error. */ }
+    if (submission?.status !== 'processing') {
+      const result = await nivaRequest(`/submissions/${encodeURIComponent(latest.niva_submission_id)}/run`, {
+        method: 'POST', timeoutMs: 30_000,
+      });
+      submission = isRecord(result.payload) ? result.payload as SubmissionReply : null;
+    }
+    if (!submission || submission.status !== 'processing')
+      throw new NivaError(502, 'NIVA no confirmó el inicio de la verificación');
+    const now = new Date().toISOString();
+    db.exec('BEGIN');
+    try {
+      db.prepare(`UPDATE requests SET status = 'procesando', niva_status = 'processing', current_step = 'contrato', updated_at = ?
+        WHERE id = ? AND status = 'en_captura'`).run(now, latest.id);
+      db.prepare(`INSERT INTO audit_events (id, request_id, actor_user_id, event_type, details_json, created_at)
+        VALUES (?, ?, ?, 'verificacion_enviada', ?, ?)`).run(randomUUID(), latest.id, user.id,
+        JSON.stringify({ nivaSubmissionId: latest.niva_submission_id, confirmedAt: confirmationRecord(latest.id)?.truth_confirmed_at }), now);
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
+    return ticketSummary(findOwnedTicket(latest.id, user.id)!);
+  })();
+  verificationFlights.set(row.id, operation);
+  try { return await operation; } finally { verificationFlights.delete(row.id); }
+}
+function requestConfirmation(id: string): boolean {
+  const row = confirmationRecord(id);
+  return Boolean(row?.truth_confirmed_at && row.truth_confirmed_by);
+}
+function confirmationRecord(id: string): { truth_confirmed_at: string | null; truth_confirmed_by: string | null } | undefined {
+  return db.prepare('SELECT truth_confirmed_at, truth_confirmed_by FROM requests WHERE id = ?')
+    .get(id) as { truth_confirmed_at: string | null; truth_confirmed_by: string | null } | undefined;
+}
+app.post('/api/tickets/:id/run', requireAdvisor, async (request, response) => {
+  const user = sessionUser(request)!;
+  const row = findOwnedTicket(request.params.id, user.id);
+  if (!row) { response.status(404).json({ error: 'Solicitud no encontrada' }); return; }
+  if (request.body?.confirmed !== true) { response.status(400).json({ error: 'Confirma que la información es válida y está actualizada' }); return; }
+  const now = new Date().toISOString();
+  db.prepare(`UPDATE requests SET truth_confirmed_at = COALESCE(truth_confirmed_at, ?),
+    truth_confirmed_by = COALESCE(truth_confirmed_by, ?), updated_at = ? WHERE id = ? AND status = 'en_captura'`)
+    .run(now, user.id, now, row.id);
+  db.prepare(`INSERT INTO audit_events (id, request_id, actor_user_id, event_type, created_at)
+    SELECT ?, ?, ?, 'veracidad_confirmada', ? WHERE NOT EXISTS
+    (SELECT 1 FROM audit_events WHERE request_id = ? AND event_type = 'veracidad_confirmada')`)
+    .run(randomUUID(), row.id, user.id, now, row.id);
+  try { response.json(await runVerification(row, user)); }
+  catch (error) { response.status(error instanceof NivaError ? error.status : 502)
+    .json({ error: error instanceof Error ? error.message : 'No se pudo iniciar la verificación' }); }
+});
+
 const rpcDocumentFlights = new Map<string, Promise<unknown>>();
 app.get('/api/tickets/:id/documents', requireAdvisor, (request, response) => {
   const ticket = findOwnedTicket(request.params.id, sessionUser(request)!.id);
@@ -720,12 +792,16 @@ app.post('/api/tickets/:id/documents', requireAdvisor, async (request, response)
   if (ticket.status !== 'en_captura' || !ticket.niva_submission_id) {
     response.status(409).json({ error: 'La solicitud debe tener una submission activa en captura' }); return;
   }
-  const input = request.body as { documentClass?: unknown; ineMode?: unknown; files?: unknown };
+  const input = request.body as { documentClass?: unknown; ineMode?: unknown; validationName?: unknown; files?: unknown };
   const documentClass = input?.documentClass;
   if (typeof documentClass !== 'string' || !Object.hasOwn(documentUploadTypes, documentClass)) {
     response.status(400).json({ error: 'Tipo de documento no válido' }); return;
   }
   const ineMode = input?.ineMode;
+  const validationName = typeof input?.validationName === 'string' ? input.validationName.trim() : '';
+  if (documentClass === 'ine' && (!validationName || validationName.length > 200)) {
+    response.status(400).json({ error: 'Selecciona o escribe el nombre de la persona titular de la INE' }); return;
+  }
   const expectedFiles = documentClass === 'ine' && ineMode === 'separate' ? 2 : 1;
   if (documentClass === 'ine' && ineMode !== 'single' && ineMode !== 'separate') {
     response.status(400).json({ error: 'Selecciona si la INE está en un archivo o en dos lados separados' }); return;
@@ -751,7 +827,10 @@ app.post('/api/tickets/:id/documents', requireAdvisor, async (request, response)
   if (rpcDocumentFlights.has(flightKey)) { response.status(409).json({ error: 'La carga ya está en proceso' }); return; }
   const operation = (async () => {
     const fields: Record<string, string> = { country_code: 'mx', document_type: mapping.nivaType, document_subtype: mapping.nivaSubtype };
-    if (documentClass === 'ine') fields.sides = 'both';
+    if (documentClass === 'ine') {
+      fields.sides = 'both';
+      fields['validation_inputs[name]'] = validationName;
+    }
     const uploaded = await uploadNivaFile(ticket.niva_submission_id!, fields, files[0].name, files[0].type, files[0].bytes,
       files.slice(1).map((file) => ({ fileName: file.name, contentType: file.type, bytes: file.bytes })));
     const relativePath = `uploads/${randomUUID()}`;
