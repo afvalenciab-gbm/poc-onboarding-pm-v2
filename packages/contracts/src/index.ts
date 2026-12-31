@@ -153,6 +153,27 @@ export interface TicketListResponse {
   tickets: TicketSummary[];
   counts: TicketCounts;
 }
+export type SubmissionCheckOutcome = 'pass' | 'fail' | 'warn' | 'unverified';
+export interface SubmissionCheck {
+  name: string;
+  outcome: SubmissionCheckOutcome;
+  message: string;
+}
+export interface SubmissionChecksResponse {
+  status: 'pending' | 'available';
+  checks: SubmissionCheck[];
+}
+export interface TicketRefreshResponse {
+  ticket: TicketSummary;
+  checks: SubmissionChecksResponse;
+}
+export interface AuditEventDto {
+  id: string;
+  eventType: string;
+  details: unknown;
+  actorName: string | null;
+  createdAt: string;
+}
 export interface DocumentDto {
   id: string;
   requestId: string;

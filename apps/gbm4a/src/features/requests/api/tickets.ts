@@ -1,4 +1,4 @@
-import type { ContinuationLinkResponse, DraftInput, RpcResult, TicketListResponse, TicketSummary } from '@onboarding/contracts';
+import type { AuditEventDto, ContinuationLinkResponse, DraftInput, RpcResult, SubmissionChecksResponse, TicketListResponse, TicketRefreshResponse, TicketSummary } from '@onboarding/contracts';
 import { httpRequest } from '../../../shared/api/http';
 
 export function listTickets(rfc: string, signal?: AbortSignal): Promise<TicketListResponse> {
@@ -7,6 +7,15 @@ export function listTickets(rfc: string, signal?: AbortSignal): Promise<TicketLi
 
 export function getTicket(id: string, signal?: AbortSignal): Promise<TicketSummary> {
   return httpRequest<TicketSummary>(`/tickets/${encodeURIComponent(id)}`, { signal });
+}
+export function getSubmissionChecks(id: string): Promise<SubmissionChecksResponse> {
+  return httpRequest(`/tickets/${encodeURIComponent(id)}/checks`);
+}
+export function getTicketHistory(id: string): Promise<AuditEventDto[]> {
+  return httpRequest(`/tickets/${encodeURIComponent(id)}/history`);
+}
+export function refreshTicket(id: string): Promise<TicketRefreshResponse> {
+  return httpRequest(`/tickets/${encodeURIComponent(id)}/refresh`, { method: 'POST' });
 }
 export function deleteTicket(id: string): Promise<void> {
   return httpRequest<void>(`/tickets/${encodeURIComponent(id)}`, { method: 'DELETE' });

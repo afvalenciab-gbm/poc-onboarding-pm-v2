@@ -45,7 +45,7 @@ function CopyRow({ label, value }: { label: string; value: string }) {
       {copied ? '✓' : <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></svg>}
     </button></dd></div>;
 }
-function Section({ title, fields, className = '' }: { title?: string; fields: Array<[string, string]>; className?: string }) {
+export function Section({ title, fields, className = '' }: { title?: string; fields: Array<[string, string]>; className?: string }) {
   if (!fields.length) return null;
   return <div className={`company-section-wrap ${className}`}>
     {title && <h3 className="company-section-title">{title}</h3>}
@@ -54,7 +54,7 @@ function Section({ title, fields, className = '' }: { title?: string; fields: Ar
   </div>;
 }
 
-function profileSections(profile: RpcProfile, ticket: TicketSummary) {
+export function profileSections(profile: RpcProfile, ticket: TicketSummary) {
   const registration = obj(profile.registration_details);
   const general = unique([
     field('ID NIVA', profile.id), field('Razón social', profile.legal_name),

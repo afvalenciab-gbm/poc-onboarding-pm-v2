@@ -11,6 +11,10 @@ import {
   type Advisor,
   type TicketListResponse,
   type TicketSummary,
+  type SubmissionCheck,
+  type SubmissionChecksResponse,
+  type TicketRefreshResponse,
+  type AuditEventDto,
   type RpcResult,
   type RpcProfile,
 } from '@onboarding/contracts';
@@ -216,10 +220,115 @@ app.get('/api/tickets/:id', requireAdvisor, (request, response) => {
   response.json(ticketSummary(row));
 });
 
+function mapNivaStatus(status: string): TicketSummary['nivaStatus'] {
+  return status === 'needs_review' || status === 'approved' || status === 'rejected' ? status : null;
+}
+function saveNivaResult(row: TicketRow, nivaStatus: string, eventAt: string, actorUserId: string | null): void {
+  const mapped = mapNivaStatus(nivaStatus);
+  if (!mapped) return;
+  if (row.niva_status === 'approved' || row.niva_status === 'rejected') return;
+  db.exec('BEGIN');
+  try {
+    db.prepare(`UPDATE requests SET status = 'en_revision', niva_status = ?, updated_at = ? WHERE id = ?`)
+      .run(mapped, eventAt, row.id);
+    db.prepare(`INSERT INTO audit_events (id, request_id, actor_user_id, event_type, details_json, created_at)
+      VALUES (?, ?, ?, 'resultado_niva', ?, ?)`).run(randomUUID(), row.id, actorUserId,
+        JSON.stringify({ nivaStatus: mapped }), eventAt);
+    db.exec('COMMIT');
+  } catch (error) { db.exec('ROLLBACK'); throw error; }
+}
+
+app.post('/api/webhooks/niva', (request, response) => {
+  const body: unknown = request.body;
+  if (!isRecord(body) || typeof body.event !== 'string' || !isRecord(body.payload)
+    || typeof body.timestamp !== 'string' || !body.timestamp.trim()) {
+    response.status(200).json({ received: true }); return;
+  }
+  if (body.event !== 'submission.status_updated') {
+    response.status(200).json({ received: true }); return;
+  }
+  const submissionId = nonempty(body.payload.id);
+  const nivaStatus = nonempty(body.payload.status);
+  if (!submissionId || !nivaStatus) {
+    response.status(400).json({ error: 'El evento requiere payload.id y payload.status' }); return;
+  }
+  const mapped = mapNivaStatus(nivaStatus);
+  if (!mapped) { response.status(200).json({ received: true }); return; }
+  const row = db.prepare(`${ticketSelect} WHERE r.niva_submission_id = ?`).get(submissionId) as TicketRow | undefined;
+  if (!row) { response.status(404).json({ error: 'Solicitud no encontrada' }); return; }
+  const eventAt = body.timestamp;
+  try {
+    saveNivaResult(row, nivaStatus, eventAt, null);
+    response.status(200).json({ received: true });
+  } catch { response.status(500).json({ error: 'No se pudo actualizar el estado de la solicitud' }); }
+});
+
 function findOwnedTicket(id: string, userId: string): TicketRow | undefined {
   return db.prepare(`${ticketSelect} WHERE r.id = ? AND r.creator_user_id = ?`)
     .get(id, userId) as TicketRow | undefined;
 }
+function normalizeChecks(payload: unknown): SubmissionCheck[] {
+  if (!Array.isArray(payload)) return [];
+  return payload.flatMap((value): SubmissionCheck[] => {
+    if (!isRecord(value) || typeof value.name !== 'string' || typeof value.message !== 'string'
+      || !['pass', 'fail', 'warn', 'unverified'].includes(String(value.outcome))) return [];
+    return [{ name: value.name, outcome: value.outcome as SubmissionCheck['outcome'], message: value.message }];
+  });
+}
+async function loadSubmissionChecks(submissionId: string): Promise<SubmissionChecksResponse> {
+  try {
+    const result = await nivaRequest(`/submissions/${encodeURIComponent(submissionId)}/checks`, { timeoutMs: 20_000 });
+    return { status: 'available', checks: normalizeChecks(result.payload) };
+  } catch (error) {
+    if (error instanceof NivaError && error.status === 400) return { status: 'pending', checks: [] };
+    throw error;
+  }
+}
+app.get('/api/tickets/:id/checks', requireAdvisor, async (request, response) => {
+  const row = findOwnedTicket(request.params.id, sessionUser(request)!.id);
+  if (!row) { response.status(404).json({ error: 'Solicitud no encontrada' }); return; }
+  if (!row.niva_submission_id) { response.json({ status: 'pending', checks: [] } satisfies SubmissionChecksResponse); return; }
+  try { response.json(await loadSubmissionChecks(row.niva_submission_id)); }
+  catch (error) { response.status(error instanceof NivaError && error.status < 500 ? error.status : 502)
+    .json({ error: error instanceof Error ? error.message : 'No se pudieron consultar los checks' }); }
+});
+app.get('/api/tickets/:id/history', requireAdvisor, (request, response) => {
+  const row = findOwnedTicket(request.params.id, sessionUser(request)!.id);
+  if (!row) { response.status(404).json({ error: 'Solicitud no encontrada' }); return; }
+  const events = db.prepare(`SELECT e.id, e.event_type, e.details_json, e.created_at,
+    u.first_name || ' ' || u.last_name AS actor_name FROM audit_events e
+    LEFT JOIN users u ON u.id = e.actor_user_id WHERE e.request_id = ? ORDER BY e.created_at DESC, e.id DESC`)
+    .all(row.id) as Array<{ id: string; event_type: string; details_json: string | null; created_at: string; actor_name: string | null }>;
+  response.json(events.map((event): AuditEventDto => ({ id: event.id, eventType: event.event_type,
+    details: event.details_json ? JSON.parse(event.details_json) : null, actorName: event.actor_name, createdAt: event.created_at })));
+});
+app.post('/api/tickets/:id/refresh', requireAdvisor, async (request, response) => {
+  const user = sessionUser(request)!;
+  const row = findOwnedTicket(request.params.id, user.id);
+  if (!row) { response.status(404).json({ error: 'Solicitud no encontrada' }); return; }
+  if (!row.niva_submission_id) { response.status(409).json({ error: 'La solicitud todavía no tiene una submission de NIVA' }); return; }
+  try {
+    const submissionResult = await nivaRequest(`/submissions/${encodeURIComponent(row.niva_submission_id)}`, { timeoutMs: 20_000 });
+    const submission = submissionResult.payload;
+    if (isRecord(submission) && typeof submission.status === 'string') {
+      const mapped = mapNivaStatus(submission.status);
+      if (mapped) saveNivaResult(row, submission.status, nonempty(submission.updated_at) ?? new Date().toISOString(), user.id);
+      else if (['pending', 'processing', 'pending_rfi'].includes(submission.status)
+        && row.niva_status !== 'approved' && row.niva_status !== 'rejected') {
+        const now = nonempty(submission.updated_at) ?? new Date().toISOString();
+        db.prepare(`UPDATE requests SET niva_status = ?,
+          status = CASE WHEN ? = 'processing' AND status = 'en_captura' THEN 'procesando' ELSE status END,
+          updated_at = ? WHERE id = ?`).run(submission.status, submission.status, now, row.id);
+      }
+    }
+    const checks = await loadSubmissionChecks(row.niva_submission_id);
+    const updated = findOwnedTicket(row.id, user.id)!;
+    response.json({ ticket: ticketSummary(updated), checks } satisfies TicketRefreshResponse);
+  } catch (error) {
+    response.status(error instanceof NivaError && error.status < 500 ? error.status : 502)
+      .json({ error: error instanceof Error ? error.message : 'No se pudo actualizar la solicitud' });
+  }
+});
 app.delete('/api/tickets/:id', requireAdvisor, (request, response) => {
   const row = findOwnedTicket(request.params.id, sessionUser(request)!.id);
   if (!row) {

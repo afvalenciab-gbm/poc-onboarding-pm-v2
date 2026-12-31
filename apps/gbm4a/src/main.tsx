@@ -11,6 +11,7 @@ import { useLogin, useLogout, useSession } from './features/session/hooks/useSes
 import { useDeleteTicket, useTicket, useTickets } from './features/requests/hooks/useTickets';
 import { DraftForm } from './features/requests/components/DraftForm';
 import { SubmissionSent } from './features/requests/components/SubmissionSent';
+import { TicketDetail } from './features/requests/components/TicketDetail';
 import { HttpError } from './shared/api/http';
 import gbmForAdvisorsLogo from './assets/gbm-for-advisors.png';
 import './style.css';
@@ -186,30 +187,8 @@ function App() {
             {!ticketId || ticket.isError ? <p className="error" role="alert">No se pudo abrir la solicitud.</p> : ticket.isPending ? <p role="status">Cargando solicitud…</p> : detail && <>
               <div className="detail-heading"><span className="eyebrow">DETALLE DE SOLICITUD</span></div>
               {deleteMutation.isError && <p className="error delete-error" role="alert">{deleteMutation.error.message}</p>}
-              <div className="detail-toolbar">
-                <Badge>{statusNames[detail.status]}</Badge>
-                <div className="detail-toolbar-actions">
-                  {detail.status === 'en_captura' && <Button type="button" variant="primary" onClick={() => navigate(`/solicitudes/${detail.id}/continuar`, { draftBackPath: path })}>Continuar solicitud →</Button>}
-                  <button className="delete-icon-button" type="button" aria-label="Eliminar solicitud" title="Eliminar solicitud"
-                    disabled={deleteMutation.isPending} onClick={() => void deleteRequest(detail)}>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M4 7h16M9 7V4h6v3m3 0-.8 13H6.8L6 7m4 4v5m4-5v5" />
-                    </svg>
-                  </button>
-                </div>
-              </div>
-              <Card className="detail-summary-card">
-                <dl className="detail-summary-fields">
-                  <div><dt>Entidad / RFC</dt><dd>{detail.companyName ? `${detail.companyName} · ` : ''}{detail.rfc}</dd></div>
-                  <div><dt>Tipo de cliente</dt><dd>PM mexicana</dd></div>
-                  <div><dt>Producto / subtipo</dt><dd>CIB · Sociedad mercantil</dd></div>
-                  <div><dt>Área / responsable</dt><dd>{areaNames[detail.area]} · {detail.assigneeName || 'Sin asignar'}</dd></div>
-                  <div><dt>Última actualización</dt><dd>{formatDate(detail.updatedAt)}</dd></div>
-                </dl>
-              </Card>
-              <Card className="detail-card"><Typography variant="h3">Expediente</Typography>
-                <p>La consulta RPC y los documentos se mostrarán aquí cuando se incorporen al flujo.</p>
-              </Card>
+              <TicketDetail ticket={detail} onContinue={() => navigate(`/solicitudes/${detail.id}/continuar`, { draftBackPath: path })}
+                onDelete={() => void deleteRequest(detail)} deleting={deleteMutation.isPending} />
             </>}
           </> : <div className="empty-state">Página no encontrada</div>
         ) : <section className="login-card">

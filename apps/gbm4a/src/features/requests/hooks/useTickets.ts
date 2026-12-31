@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { createContinuation, createSubmission, createTicket, deleteTicket, getRpc, getTicket, listTickets, lookupRpc, revokeContinuation, updateTicket, listDocuments, importRpcDocument, uploadManualDocument, deleteDocument, runVerification } from '../api/tickets';
+import { createContinuation, createSubmission, createTicket, deleteTicket, getRpc, getTicket, getSubmissionChecks, getTicketHistory, listTickets, lookupRpc, refreshTicket, revokeContinuation, updateTicket, listDocuments, importRpcDocument, uploadManualDocument, deleteDocument, runVerification } from '../api/tickets';
 
 export const ticketKeys = {
   all: ['tickets'] as const,
@@ -22,6 +22,23 @@ export function useTicket(id: string | null, enabled: boolean) {
     queryFn: ({ signal }) => getTicket(id!, signal),
     enabled: enabled && Boolean(id),
   });
+}
+export function useSubmissionChecks(id: string, enabled: boolean) {
+  return useQuery({ queryKey: ['tickets', 'checks', id], queryFn: () => getSubmissionChecks(id), enabled });
+}
+export function useTicketHistory(id: string, enabled: boolean) {
+  return useQuery({ queryKey: ['tickets', 'history', id], queryFn: () => getTicketHistory(id), enabled });
+}
+export function useRefreshTicket(id: string) {
+  const client = useQueryClient();
+  return useMutation({ mutationFn: () => refreshTicket(id), onSuccess: async (result) => {
+    client.setQueryData(ticketKeys.detail(id), result.ticket);
+    client.setQueryData(['tickets', 'checks', id], result.checks);
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ticketKeys.all }),
+      client.invalidateQueries({ queryKey: ['tickets', 'history', id] }),
+    ]);
+  } });
 }
 export function useDeleteTicket() {
   const client = useQueryClient();
